@@ -356,6 +356,7 @@ impl InnerDevice {
         unsafe {
             self.handle.bind_buffer_memory(buffer, allocation.memory(), allocation.offset()).expect("Failed to bind buffer memory");
         }
+
         let buffer_address = unsafe { self.handle.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(buffer)) };
 
         let raw_id = unsafe {

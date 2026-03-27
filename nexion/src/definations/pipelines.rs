@@ -276,6 +276,7 @@ impl BitOr for ShaderStages {
 #[derive(Clone, Copy)]
 pub enum InputTopology {
     TriangleList,
+    TriangleStrip,
     PointList,
 }
 
@@ -284,6 +285,7 @@ impl InputTopology {
         match self {
             InputTopology::TriangleList => vk::PrimitiveTopology::TRIANGLE_LIST,
             InputTopology::PointList => vk::PrimitiveTopology::POINT_LIST,
+            InputTopology::TriangleStrip => vk::PrimitiveTopology::TRIANGLE_STRIP,
         }
     }
 }

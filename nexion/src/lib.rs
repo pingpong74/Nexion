@@ -9,8 +9,6 @@ use std::path::Path;
 pub use core::{commands::*, device::*, gpu_resources::*, instance::*, swapchain::*};
 pub use definations::{commands::*, core::*, gpu_resources::*, pipelines::*};
 
-pub use memoffset;
-
 // For copying the nexion.slang file to your directory.
 
 const NEXION_SHADER: &str = include_str!("nexion.slang");
@@ -47,18 +45,30 @@ macro_rules! vertex {
         impl $name {
             pub fn vertex_input_description() -> $crate::VertexInputDescription {
                 use std::mem;
-                let mut location = 0u32;
+                use std::ptr;
 
+                let mut location = 0u32;
                 let mut attributes = Vec::new();
+                // Create a "ghost" instance to calculate offsets
+                let dummy = mem::MaybeUninit::<Self>::uninit();
+                let base_ptr = dummy.as_ptr();
                 $(
+                    // Use addr_of! to find where the field would be in memory
+                    // Safety: We never actually dereference/read the memory.
+                    let field_offset = unsafe {
+                        let field_ptr = ptr::addr_of!((*base_ptr).$field);
+                        (field_ptr as usize - base_ptr as usize) as u32
+                    };
                     attributes.push($crate::VertexAttribute {
                         location,
                         binding: 0,
                         format: <$ty as $crate::VertexFormat>::FORMAT,
-                        offset: memoffset::offset_of!($name, $field) as u32,
+                        offset: field_offset,
                     });
                     location += 1;
                 )*
+
+                let _ = location;
 
                 $crate::VertexInputDescription {
                     bindings: vec![
@@ -74,3 +84,5 @@ macro_rules! vertex {
         }
     };
 }
+
+vertex!(Vert { input_rate: Vertex, t: f32, t2: [f32; 3] });
