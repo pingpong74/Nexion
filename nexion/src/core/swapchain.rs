@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::{
-    Fence, ImageId, ImageViewId, Semaphore, SwapchainDescription,
+    Fence, Image, ImageView, Semaphore, SwapchainDescription,
     backend::swapchain::{InnerSwapchain, Surface},
 };
 
@@ -17,8 +17,8 @@ pub struct Swapchain {
 
 #[derive(Clone, Copy)]
 pub struct AcquiredImage {
-    pub image: ImageId,
-    pub view: ImageViewId,
+    pub image: Image,
+    pub view: ImageView,
     pub image_semaphore: Semaphore,
     pub present_semaphore: Semaphore,
     pub fence: Fence,

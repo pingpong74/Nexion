@@ -1,12 +1,12 @@
 use ash::vk;
-use gpu_allocator::vulkan::Allocation;
 use std::cell::{Cell, UnsafeCell};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 
-use crate::{AcquiredImage, Fence, ImageId, ImageViewId, Semaphore, SwapchainDescription};
+use crate::backend::gpu_resources::AllocationId;
+use crate::{AcquiredImage, Fence, Image, ImageView, Semaphore, SwapchainDescription};
 
 use crate::backend::device::InnerDevice;
 
@@ -54,8 +54,8 @@ pub(crate) struct InnerSwapchain {
     pub(crate) curr_img_indeices: UnsafeCell<VecDeque<u32>>,
 
     // this is for per image
-    pub(crate) images: Vec<ImageId>,
-    pub(crate) image_views: Vec<ImageViewId>,
+    pub(crate) images: Vec<Image>,
+    pub(crate) image_views: Vec<ImageView>,
     pub(crate) preset_semaphores: Vec<Semaphore>,
 
     // this is for per frame
@@ -124,22 +124,16 @@ impl InnerSwapchain {
 
         let images = unsafe { swapchain_loader.get_swapchain_images(swapchain).expect("Failed to get swapchain images") };
 
-        let image_ids: Vec<ImageId> = images
+        let image_ids: Vec<Image> = images
             .iter()
-            .map(|&image| {
-                let id = unsafe {
-                    (&mut *device.image_pool.get()).add(crate::backend::gpu_resources::ImageSlot {
-                        handle: image,
-                        allocation: Allocation::default(),
-                        format: surface_format.format,
-                    })
-                };
-
-                ImageId { id: id }
+            .map(|&image| Image {
+                handle: image,
+                format: surface_format.format,
+                allocation: AllocationId::null(),
             })
             .collect();
 
-        let image_views: Vec<ImageViewId> = image_ids.iter().map(|&image_id| device.create_image_view(image_id, &crate::ImageViewDescription::default())).collect();
+        let image_views: Vec<ImageView> = image_ids.iter().map(|&image_id| device.create_image_view(image_id, &crate::ImageViewDescription::default())).collect();
 
         let present_semaphore = {
             let mut t: Vec<Semaphore> = vec![];
@@ -281,9 +275,6 @@ impl Drop for InnerSwapchain {
     fn drop(&mut self) {
         self.device.wait_idle();
         for i in 0..self.image_views.len() {
-            unsafe {
-                (&mut *self.device.image_pool.get()).delete(self.images[i].id);
-            };
             self.device.destroy_image_view(self.image_views[i]);
             self.device.destroy_semaphore(self.image_semaphores[i]);
             self.device.destroy_semaphore(self.preset_semaphores[i]);

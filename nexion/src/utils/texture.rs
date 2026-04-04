@@ -1,7 +1,7 @@
 use crate::*;
 
 pub struct TextureWriteInfo {
-    pub stg_buffer: BufferId,
+    pub stg_buffer: Buffer,
     pub buffer_offset: u64,
     pub width: u32,
     pub height: u32,
@@ -13,8 +13,8 @@ pub struct TextureDescription {}
 
 #[derive(Clone, Copy)]
 pub struct Texture {
-    pub image: ImageId,
-    pub image_view: ImageViewId,
+    pub image: Image,
+    pub image_view: ImageView,
 }
 
 impl Texture {
@@ -45,7 +45,11 @@ impl Texture {
                     layer_count: 1,
                 },
                 image_offset: Offset3D { x: 0, y: 0, z: 0 },
-                image_extent: Extent3D { width: texture_write_info.width, height: texture_write_info.height, depth: 1 },
+                image_extent: Extent3D {
+                    width: texture_write_info.width,
+                    height: texture_write_info.height,
+                    depth: 1,
+                },
             },
         });
         recorder.pipeline_barrier(&[Barrier::Image(ImageBarrier {

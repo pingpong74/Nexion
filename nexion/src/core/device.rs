@@ -30,56 +30,52 @@ impl Device {
 
 // Buffer //
 impl Device {
-    pub fn create_buffer(&self, buffer_desc: &BufferDescription) -> BufferId {
+    pub fn create_buffer(&self, buffer_desc: &BufferDescription) -> Buffer {
         return self.inner_device.create_buffer(buffer_desc);
     }
 
-    pub fn destroy_buffer(&self, id: BufferId) {
+    pub fn destroy_buffer(&self, id: Buffer) {
         self.inner_device.destroy_buffer(id);
     }
 
-    pub fn write_data_to_buffer<T: Copy>(&self, buffer_id: BufferId, data: &[T]) {
+    pub fn write_data_to_buffer<T: Copy>(&self, buffer_id: Buffer, data: &[T]) {
         self.inner_device.write_data_to_buffer(buffer_id, data);
     }
 
-    pub fn get_raw_ptr(&self, buffer_id: BufferId) -> *mut u8 {
+    pub fn get_raw_ptr(&self, buffer_id: Buffer) -> *mut u8 {
         return self.inner_device.get_raw_ptr(buffer_id);
-    }
-
-    pub fn get_buffer_address(&self, buffer_id: BufferId) -> u64 {
-        return self.inner_device.get_device_address(buffer_id);
     }
 }
 
 // Image //
 impl Device {
-    pub fn create_image(&self, image_desc: &ImageDescription) -> ImageId {
+    pub fn create_image(&self, image_desc: &ImageDescription) -> Image {
         return self.inner_device.create_image(image_desc);
     }
 
-    pub fn destroy_image(&self, image_id: ImageId) {
+    pub fn destroy_image(&self, image_id: Image) {
         self.inner_device.destroy_image(image_id);
     }
 }
 
 // Image View //
 impl Device {
-    pub fn create_image_view(&self, image_id: ImageId, image_view_desc: &ImageViewDescription) -> ImageViewId {
+    pub fn create_image_view(&self, image_id: Image, image_view_desc: &ImageViewDescription) -> ImageView {
         return self.inner_device.create_image_view(image_id, image_view_desc);
     }
 
-    pub fn destroy_image_view(&self, image_view_id: ImageViewId) {
+    pub fn destroy_image_view(&self, image_view_id: ImageView) {
         self.inner_device.destroy_image_view(image_view_id);
     }
 }
 
 // Sampler //
 impl Device {
-    pub fn create_sampler(&self, sampler_desc: &SamplerDescription) -> SamplerId {
+    pub fn create_sampler(&self, sampler_desc: &SamplerDescription) -> Sampler {
         return self.inner_device.create_sampler(sampler_desc);
     }
 
-    pub fn destroy_sampler(&self, sampler_id: SamplerId) {
+    pub fn destroy_sampler(&self, sampler_id: Sampler) {
         self.inner_device.destroy_sampler(sampler_id);
     }
 }
@@ -159,7 +155,6 @@ impl Device {
             commad_buffers: smallvec![],
             exec_command_buffers: smallvec![],
             current_commad_buffer: vk::CommandBuffer::null(),
-            pipeline_manager: self.pipeline_manager.clone(),
             queue_type: queue_type,
             device: self.inner_device.clone(),
         };

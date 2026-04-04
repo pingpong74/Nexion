@@ -1,130 +1,96 @@
-use std::cell::UnsafeCell;
+use std::{cell::UnsafeCell, u64};
 
 use ash::vk;
-use gpu_allocator::vulkan::*;
+use gpu_allocator::{vulkan::*, *};
 
-pub(crate) struct BufferSlot {
-    pub(crate) handle: vk::Buffer,
-    pub(crate) address: vk::DeviceAddress,
-    pub(crate) allocation: Allocation,
+use crate::Buffer;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct AllocationId {
+    index: u32,
+    generation: u32,
 }
 
-pub(crate) struct ImageSlot {
-    pub(crate) handle: vk::Image,
-    pub(crate) allocation: Allocation,
-    pub(crate) format: vk::Format,
+impl AllocationId {
+    pub(crate) const fn null() -> Self {
+        Self { index: u32::MAX, generation: u32::MAX }
+    }
+    pub(crate) fn is_null(self) -> bool {
+        self.index == u32::MAX
+    }
 }
 
-#[derive(Clone)]
-pub(crate) struct ImageViewSlot {
-    pub(crate) handle: vk::ImageView,
+struct AllocationSlot {
+    allocation: Option<Allocation>,
+    generation: u32,
 }
 
-#[derive(Clone)]
-pub(crate) struct SamplerSlot {
-    pub(crate) handle: vk::Sampler,
+pub(crate) struct AllocationPool {
+    pub(crate) allocator: Allocator,
+    slots: Vec<AllocationSlot>,
+    free_indices: Vec<u32>,
 }
 
-const MASK: u64 = 0xFFFF;
+impl AllocationPool {
+    pub(crate) fn new(device: &ash::Device, instance: &ash::Instance, physical_device: &vk::PhysicalDevice) -> Self {
+        let allocator = Allocator::new(&AllocatorCreateDesc {
+            instance: instance.clone(),
+            device: device.clone(),
+            physical_device: *physical_device,
+            debug_settings: AllocatorDebugSettings::default(),
+            buffer_device_address: true,
+            allocation_sizes: AllocationSizes::default(),
+        })
+        .expect("Failed to create allocator");
 
-fn encode(page: u64, index: u64, version: u64) -> u64 {
-    return (page << 32) | (index << 16) | version;
-}
-
-// return -> (Page, index, version)
-fn decode_as_usize(id: u64) -> (usize, usize, u64) {
-    return (((id >> 32) & MASK) as usize, ((id >> 16) & MASK) as usize, (id & MASK));
-}
-
-const PAGE_SIZE: usize = 10;
-
-/// Assinging 16 bits to each of the numbers, paging, index and version
-/// <---- Filler bits -----> 16 paging 16 index 16 version
-///
-/// Actual creation and destruction happens on a device, this just manages the ids
-
-pub(crate) struct ResourcePool<Resource> {
-    pub(crate) data: Vec<[(Option<Resource>, u64); PAGE_SIZE]>,
-    free_indices: Vec<u64>,
-    curr_page: usize,
-    curr_index: usize,
-}
-
-impl<Resource> ResourcePool<Resource> {
-    pub(crate) fn new() -> Self {
-        return ResourcePool {
-            data: vec![std::array::from_fn(|_| (None, 0))],
+        return AllocationPool {
+            allocator,
+            slots: Vec::new(),
             free_indices: Vec::new(),
-            curr_index: 0,
-            curr_page: 0,
         };
     }
 
-    pub(crate) fn add(&mut self, res: Resource) -> u64 {
-        if self.free_indices.is_empty() {
-            if self.curr_index == PAGE_SIZE {
-                self.data.push(std::array::from_fn(|_| (None, 0)));
-                self.curr_index = 0;
-                self.curr_page += 1;
-            }
+    pub(crate) fn allocate(&mut self, alloc_info: AllocationCreateDesc) -> AllocationId {
+        let allocation = self.allocator.allocate(&alloc_info).expect("Failed to allocate memory");
 
-            let id = encode(self.curr_page as u64, self.curr_index as u64, 0);
-
-            self.data[self.curr_page][self.curr_index] = (Some(res), 0);
-
-            self.curr_index += 1;
-
-            return id;
+        if let Some(index) = self.free_indices.pop() {
+            let slot = &mut self.slots[index as usize];
+            slot.allocation = Some(allocation);
+            AllocationId { index, generation: slot.generation }
         } else {
-            let id = self.free_indices.pop().unwrap();
-
-            let (page, index, version) = decode_as_usize(id);
-
-            self.data[page][index] = (Some(res), version + 1);
-
-            return encode(page as u64, index as u64, version + 1);
+            let index = self.slots.len() as u32;
+            self.slots.push(AllocationSlot { allocation: Some(allocation), generation: 0 });
+            AllocationId { index, generation: 0 }
         }
     }
 
-    pub(crate) fn delete(&mut self, id: u64) -> Resource {
-        let (page, index, version) = decode_as_usize(id);
+    pub(crate) fn deallocate(&mut self, id: AllocationId) {
+        assert!(!id.is_null(), "Attempted to deallocate a null AllocationId");
 
-        let (res_opt, res_version) = &mut self.data[page][index];
+        let slot = &mut self.slots[id.index as usize];
 
-        match res_opt.take() {
-            Some(res) => {
-                if *res_version == version {
-                    self.data[page][index] = (None, version);
-                    self.free_indices.push(id);
+        assert_eq!(slot.generation, id.generation, "AllocationId is stale — slot has been reallocated since this id was issued");
 
-                    return res;
-                } else {
-                    panic!("Attempted to acess with invalid ID")
-                }
-            }
-            None => {
-                panic!("Attempted to acess with invalid ID")
-            }
-        }
+        let allocation = slot.allocation.take().expect("Double-free: slot is already empty");
+
+        // Bump generation so any surviving copies of `id` become invalid
+        slot.generation = slot.generation.wrapping_add(1);
+
+        self.allocator.free(allocation).expect("Failed to free allocation");
+        self.free_indices.push(id.index);
     }
 
-    pub(crate) fn get_ref(&self, id: u64) -> &Resource {
-        let (page, index, version) = decode_as_usize(id);
-
-        let (res_opt, res_version) = &self.data[page][index];
-
-        match res_opt {
-            Some(res) => {
-                if *res_version == version {
-                    return res;
-                } else {
-                    panic!("Attempted acess with invalid ID")
-                }
-            }
-            None => {
-                panic!("Attempted acess with invalid ID")
-            }
+    pub(crate) fn get(&self, id: AllocationId) -> Option<&Allocation> {
+        if id.is_null() {
+            return None;
         }
+
+        let slot = self.slots.get(id.index as usize)?;
+
+        if slot.generation != id.generation {
+            return None;
+        }
+        slot.allocation.as_ref()
     }
 }
 
@@ -137,14 +103,14 @@ pub(crate) struct GpuBindlessDescriptorPool {
     pub(crate) pool: vk::DescriptorPool,
     pub(crate) set: vk::DescriptorSet,
     pub(crate) layout: vk::DescriptorSetLayout,
-    pub(crate) device_address_buffer: Option<BufferSlot>,
+    pub(crate) device_address_buffer: Buffer,
 
     // pending writes
     pub(crate) pending_buffers: UnsafeCell<Vec<u64>>,
 }
 
 impl GpuBindlessDescriptorPool {
-    pub(crate) fn new(device: &ash::Device, buffer: BufferSlot, max_storage_images: u32, max_sampled_images: u32, max_samplers: u32) -> GpuBindlessDescriptorPool {
+    pub(crate) fn new(device: &ash::Device, max_storage_images: u32, max_sampled_images: u32, max_samplers: u32) -> GpuBindlessDescriptorPool {
         let pool_sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_BUFFER,
@@ -220,6 +186,16 @@ impl GpuBindlessDescriptorPool {
 
         let bindless_set = unsafe { device.allocate_descriptor_sets(&alloc_info).expect("Failed to create bindless descriptor") }[0];
 
+        return GpuBindlessDescriptorPool {
+            pool: descriptor_pool,
+            set: bindless_set,
+            layout: bindless_set_layout,
+            device_address_buffer: Buffer::null(),
+            pending_buffers: UnsafeCell::new(vec![0; 100]),
+        };
+    }
+
+    pub(crate) fn set_device_buffer(&mut self, device: &ash::Device, buffer: Buffer) {
         let buffer_info = [vk::DescriptorBufferInfo {
             buffer: buffer.handle,
             offset: 0,
@@ -228,7 +204,7 @@ impl GpuBindlessDescriptorPool {
 
         let write_info = [vk::WriteDescriptorSet::default()
             .buffer_info(&buffer_info)
-            .dst_set(bindless_set)
+            .dst_set(self.set)
             .dst_binding(0)
             .dst_array_element(0)
             .descriptor_count(1)
@@ -238,13 +214,7 @@ impl GpuBindlessDescriptorPool {
             device.update_descriptor_sets(&write_info, &[]);
         }
 
-        return GpuBindlessDescriptorPool {
-            pool: descriptor_pool,
-            set: bindless_set,
-            layout: bindless_set_layout,
-            device_address_buffer: Some(buffer),
-            pending_buffers: UnsafeCell::new(vec![0; 100]),
-        };
+        self.device_address_buffer = buffer;
     }
 
     pub(crate) fn write_buffer(&self, device_address: u64, index: u32) {
@@ -270,10 +240,8 @@ impl GpuBindlessDescriptorPool {
             .descriptor_count(1)
             .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)];
 
-        let copy_sets = [];
-
         unsafe {
-            device.update_descriptor_sets(&write_info, &copy_sets);
+            device.update_descriptor_sets(&write_info, &[]);
         }
     }
 
@@ -329,14 +297,12 @@ impl GpuBindlessDescriptorPool {
         }
     }
 
-    pub(crate) fn cleanup(&mut self, device: &ash::Device, allocator: &mut Allocator) {
+    pub(crate) fn cleanup(&mut self, device: &ash::Device) -> Buffer {
         unsafe {
-            let buffer = self.device_address_buffer.take().unwrap();
-            allocator.free(buffer.allocation).expect("Failed to deallocate buffer");
-            device.destroy_buffer(buffer.handle, None);
-
             device.destroy_descriptor_set_layout(self.layout, None);
             device.destroy_descriptor_pool(self.pool, None);
+
+            return self.device_address_buffer;
         }
     }
 }

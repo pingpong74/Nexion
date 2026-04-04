@@ -4,8 +4,8 @@ use crate::{
 };
 
 use ash::vk;
-use gpu_allocator::{vulkan::*, *};
-use std::{cell::UnsafeCell, sync::Arc};
+use gpu_allocator::vulkan::*;
+use std::{cell::UnsafeCell, mem::ManuallyDrop, sync::Arc};
 
 pub(crate) struct QueueFamilyIndices {
     pub graphics_family: Option<u32>,
@@ -24,20 +24,14 @@ pub(crate) struct PhysicalDevice {
     pub queue_families: QueueFamilyIndices,
 }
 
-// TODO: Should i use an unsafe cell instead of RwLock?
-
 pub(crate) struct InnerDevice {
-    pub(crate) allocator: UnsafeCell<Allocator>,
+    pub(crate) allocator: ManuallyDrop<UnsafeCell<AllocationPool>>,
     pub(crate) handle: ash::Device,
     pub(crate) physical_device: PhysicalDevice,
     pub(crate) instance: Arc<InnerInstance>,
 
     //Pools for various gpu resources
     pub(crate) bindless_descriptors: GpuBindlessDescriptorPool,
-    pub(crate) buffer_pool: UnsafeCell<ResourcePool<BufferSlot>>,
-    pub(crate) image_pool: UnsafeCell<ResourcePool<ImageSlot>>,
-    pub(crate) image_view_pool: UnsafeCell<ResourcePool<ImageViewSlot>>,
-    pub(crate) sampler_pool: UnsafeCell<ResourcePool<SamplerSlot>>,
 
     //Queues
     pub(crate) graphics_queue: vk::Queue,
@@ -158,78 +152,39 @@ impl InnerDevice {
 
         let dev = unsafe { instance.handle.create_device(physical_device.handle, &create_info, None).expect("Failed to create logical device") };
 
-        let mut allocator = Allocator::new(&AllocatorCreateDesc {
-            instance: instance.handle.clone(),
-            device: dev.clone(),
-            physical_device: physical_device.handle,
-            debug_settings: AllocatorDebugSettings::default(),
-            buffer_device_address: true,
-            allocation_sizes: AllocationSizes::default(),
-        })
-        .expect("Failed to create allocator");
+        let allocator = AllocationPool::new(&dev, &instance.handle, &physical_device.handle);
 
         let graphics_queue = unsafe { dev.get_device_queue(physical_device.queue_families.graphics_family.unwrap(), 0) };
         let compute_queue = unsafe { dev.get_device_queue(physical_device.queue_families.compute_family.unwrap(), 0) };
         let transfer_queue = unsafe { dev.get_device_queue(physical_device.queue_families.transfer_family.unwrap(), 0) };
 
-        let device_address_buffer = {
-            let indices = [
-                physical_device.queue_families.compute_family.unwrap(),
-                physical_device.queue_families.graphics_family.unwrap(),
-                physical_device.queue_families.transfer_family.unwrap(),
-            ];
+        let bindless_desc = GpuBindlessDescriptorPool::new(&dev, 100, 100, 100);
 
-            let buffer_create_info = vk::BufferCreateInfo::default()
-                .usage(vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS | vk::BufferUsageFlags::STORAGE_BUFFER)
-                .size(100 * 64)
-                .sharing_mode(vk::SharingMode::CONCURRENT)
-                .queue_family_indices(&indices);
-
-            let buffer = unsafe { dev.create_buffer(&buffer_create_info, None).expect("Failed to create buffer ") };
-            let memory_requirements = unsafe { dev.get_buffer_memory_requirements(buffer) };
-
-            let allocation_create_info = AllocationCreateDesc {
-                name: "o",
-                requirements: memory_requirements,
-                location: MemoryLocation::GpuOnly,
-                linear: true,
-                allocation_scheme: AllocationScheme::DedicatedBuffer(buffer),
-            };
-
-            let allocation = allocator.allocate(&allocation_create_info).expect("Failed to allocate memory on device");
-
-            unsafe {
-                dev.bind_buffer_memory(buffer, allocation.memory(), allocation.offset()).expect("Failed to bind buffer memory");
-            }
-            let buffer_address = unsafe { dev.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(buffer)) };
-
-            BufferSlot {
-                handle: buffer,
-                allocation: allocation,
-                address: buffer_address,
-            }
-        };
-
-        let bindless_desc = GpuBindlessDescriptorPool::new(&dev, device_address_buffer, 100, 100, 100);
-
-        return InnerDevice {
-            handle: dev,
+        let mut inner_dev = InnerDevice {
+            handle: dev.clone(),
             physical_device: physical_device,
-            allocator: UnsafeCell::new(allocator),
+            allocator: ManuallyDrop::new(UnsafeCell::new(allocator)),
             instance: instance,
 
             //Resource Pools
             bindless_descriptors: bindless_desc,
-            buffer_pool: UnsafeCell::new(ResourcePool::new()),
-            image_pool: UnsafeCell::new(ResourcePool::new()),
-            image_view_pool: UnsafeCell::new(ResourcePool::new()),
-            sampler_pool: UnsafeCell::new(ResourcePool::new()),
 
             //Queues
             graphics_queue: graphics_queue,
             transfer_queue: transfer_queue,
             compute_queue: compute_queue,
         };
+
+        let device_buffer = inner_dev.create_buffer(&BufferDescription {
+            usage: BufferUsage::TRANSFER_DST | BufferUsage::STORAGE,
+            size: 8 * 100,
+            memory_type: MemoryType::DeviceLocal,
+            create_mapped: false,
+        });
+
+        inner_dev.bindless_descriptors.set_device_buffer(&dev, device_buffer);
+
+        return inner_dev;
     }
 
     fn get_queue_families(instance: &Arc<InnerInstance>, physical_device: ash::vk::PhysicalDevice) -> Option<QueueFamilyIndices> {
@@ -327,7 +282,7 @@ impl InnerDevice {
 
 // Buffer //
 impl InnerDevice {
-    pub(crate) fn create_buffer(&self, buffer_desc: &BufferDescription) -> BufferId {
+    pub(crate) fn create_buffer(&self, buffer_desc: &BufferDescription) -> Buffer {
         let indices = [
             self.physical_device.queue_families.compute_family.unwrap(),
             self.physical_device.queue_families.graphics_family.unwrap(),
@@ -343,67 +298,56 @@ impl InnerDevice {
         let buffer = unsafe { self.handle.create_buffer(&buffer_create_info, None).expect("Failed to create buffer ") };
         let memory_requirements = unsafe { self.handle.get_buffer_memory_requirements(buffer) };
 
-        let allocation_create_info = AllocationCreateDesc {
-            name: "o",
-            requirements: memory_requirements,
-            location: buffer_desc.memory_type.to_vk_flag(),
-            linear: true,
-            allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+        let alloc_id = unsafe {
+            self.allocator.get().as_mut().unwrap().allocate(AllocationCreateDesc {
+                name: "o",
+                requirements: memory_requirements,
+                location: buffer_desc.memory_type.to_vk_flag(),
+                linear: true,
+                allocation_scheme: AllocationScheme::GpuAllocatorManaged,
+            })
         };
 
-        let allocation = unsafe { self.allocator.get().as_mut().unwrap().allocate(&allocation_create_info).expect("Failed to allocate memory on device") };
-
         unsafe {
+            let allocation = self.allocator.get().as_ref().unwrap().get(alloc_id).unwrap();
             self.handle.bind_buffer_memory(buffer, allocation.memory(), allocation.offset()).expect("Failed to bind buffer memory");
         }
 
         let buffer_address = unsafe { self.handle.get_buffer_device_address(&vk::BufferDeviceAddressInfo::default().buffer(buffer)) };
 
-        let raw_id = unsafe {
-            (&mut *self.buffer_pool.get()).add(BufferSlot {
-                handle: buffer,
-                address: buffer_address,
-                allocation: allocation,
-            })
+        return Buffer {
+            handle: buffer,
+            address: buffer_address,
+            allocation: alloc_id,
         };
-
-        return BufferId { id: raw_id };
     }
 
-    pub(crate) fn destroy_buffer(&self, id: BufferId) {
-        let res = unsafe { (&mut *self.buffer_pool.get()).delete(id.id) };
-
+    pub(crate) fn destroy_buffer(&self, id: Buffer) {
         unsafe {
-            self.allocator.get().as_mut().unwrap().free(res.allocation).expect("Failed to deallocate buffer");
-            self.handle.destroy_buffer(res.handle, None);
+            self.allocator.get().as_mut().unwrap().deallocate(id.allocation);
+            self.handle.destroy_buffer(id.handle, None);
         }
     }
 
-    pub(crate) fn write_data_to_buffer<T: Copy>(&self, buffer_id: BufferId, data: &[T]) {
-        let buffer = unsafe { (&mut *self.buffer_pool.get()).get_ref(buffer_id.id) };
-
+    pub(crate) fn write_data_to_buffer<T: Copy>(&self, buffer_id: Buffer, data: &[T]) {
         unsafe {
-            let ptr = buffer.allocation.mapped_ptr().expect("Tried to write to an unmapped buffer").as_ptr() as *mut T;
+            let allocation = self.allocator.get().as_mut().unwrap().get(buffer_id.allocation).expect("Sent invalid buffer");
+            let ptr = allocation.mapped_ptr().expect("Tried to write to an unmapped buffer").as_ptr() as *mut T;
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
         }
     }
 
-    pub(crate) fn get_raw_ptr(&self, buffer_id: BufferId) -> *mut u8 {
-        let buffer = unsafe { (&mut *self.buffer_pool.get()).get_ref(buffer_id.id) };
-
-        return buffer.allocation.mapped_ptr().expect("Tried to write to an unmapped buffer").as_ptr() as *mut u8;
-    }
-
-    pub(crate) fn get_device_address(&self, buffer_id: BufferId) -> vk::DeviceAddress {
-        let buffer = unsafe { (&mut *self.buffer_pool.get()).get_ref(buffer_id.id) };
-
-        return buffer.address;
+    pub(crate) fn get_raw_ptr(&self, buffer_id: Buffer) -> *mut u8 {
+        unsafe {
+            let allocation = self.allocator.get().as_mut().unwrap().get(buffer_id.allocation).expect("Sent invalid buffer");
+            return allocation.mapped_ptr().expect("Tried to write to an unmapped buffer").as_ptr() as *mut u8;
+        }
     }
 }
 
 // Image //
 impl InnerDevice {
-    pub(crate) fn create_image(&self, image_desc: &ImageDescription) -> ImageId {
+    pub(crate) fn create_image(&self, image_desc: &ImageDescription) -> Image {
         let image_create_info = vk::ImageCreateInfo::default()
             .usage(image_desc.usage.to_vk_flag())
             .extent(image_desc.extent.to_vk())
@@ -419,50 +363,43 @@ impl InnerDevice {
 
         let memory_requirements = unsafe { self.handle.get_image_memory_requirements(image) };
 
-        let allocation_create_info = AllocationCreateDesc {
-            name: "o",
-            requirements: memory_requirements,
-            location: image_desc.memory_type.to_vk_flag(),
-            linear: true,
-            allocation_scheme: AllocationScheme::GpuAllocatorManaged,
-        };
-
-        let allocation = unsafe { self.allocator.get().as_mut().unwrap().allocate(&allocation_create_info).expect("Failed to allocate memory on device") };
-
-        unsafe {
-            self.handle.bind_image_memory(image, allocation.memory(), allocation.offset()).expect("Failed to bind image memory");
-        }
-
-        let id = unsafe {
-            (&mut *self.image_pool.get()).add(ImageSlot {
-                handle: image,
-                allocation: allocation,
-                format: image_desc.format.to_vk_format(),
+        let alloc_id = unsafe {
+            self.allocator.get().as_mut().unwrap().allocate(AllocationCreateDesc {
+                name: "o",
+                requirements: memory_requirements,
+                location: image_desc.memory_type.to_vk_flag(),
+                linear: true,
+                allocation_scheme: AllocationScheme::GpuAllocatorManaged,
             })
         };
 
-        return ImageId { id: id };
+        unsafe {
+            let allocation = self.allocator.get().as_ref().unwrap().get(alloc_id).unwrap();
+            self.handle.bind_image_memory(image, allocation.memory(), allocation.offset()).expect("Failed to bind image memory");
+        }
+
+        return Image {
+            handle: image,
+            format: image_create_info.format,
+            allocation: alloc_id,
+        };
     }
 
-    pub(crate) fn destroy_image(&self, id: ImageId) {
-        let img = unsafe { (&mut *self.image_pool.get()).delete(id.id) };
-
+    pub(crate) fn destroy_image(&self, id: Image) {
         unsafe {
-            self.allocator.get().as_mut().unwrap().free(img.allocation).expect("Failed to deallocate image");
-            self.handle.destroy_image(img.handle, None);
+            self.allocator.get().as_mut().unwrap().deallocate(id.allocation);
+            self.handle.destroy_image(id.handle, None);
         };
     }
 }
 
 // Image View //
 impl InnerDevice {
-    pub(crate) fn create_image_view(&self, image_id: ImageId, image_view_description: &ImageViewDescription) -> ImageViewId {
-        let img = unsafe { (&mut *self.image_pool.get()).get_ref(image_id.id) };
-
+    pub(crate) fn create_image_view(&self, image_id: Image, image_view_description: &ImageViewDescription) -> ImageView {
         let image_view_create_info = vk::ImageViewCreateInfo::default()
-            .image(img.handle)
+            .image(image_id.handle)
             .view_type(image_view_description.view_type.to_vk_type())
-            .format(img.format)
+            .format(image_id.format)
             .components(vk::ComponentMapping {
                 r: vk::ComponentSwizzle::IDENTITY,
                 g: vk::ComponentSwizzle::IDENTITY,
@@ -473,23 +410,19 @@ impl InnerDevice {
 
         let image_view = unsafe { self.handle.create_image_view(&image_view_create_info, None).expect("Failed to create Image view") };
 
-        let id = unsafe { (&mut *self.image_view_pool.get()).add(ImageViewSlot { handle: image_view }) };
-
-        return ImageViewId { id: id };
+        return ImageView { handle: image_view, image: image_id.handle };
     }
 
-    pub(crate) fn destroy_image_view(&self, image_view_id: ImageViewId) {
-        let img_view = unsafe { (&mut *self.image_view_pool.get()).delete(image_view_id.id) };
-
+    pub(crate) fn destroy_image_view(&self, image_view_id: ImageView) {
         unsafe {
-            self.handle.destroy_image_view(img_view.handle, None);
+            self.handle.destroy_image_view(image_view_id.handle, None);
         }
     }
 }
 
 // Sampler //
 impl InnerDevice {
-    pub(crate) fn create_sampler(&self, sampler_desc: &SamplerDescription) -> SamplerId {
+    pub(crate) fn create_sampler(&self, sampler_desc: &SamplerDescription) -> Sampler {
         let create_info = vk::SamplerCreateInfo::default()
             .mag_filter(sampler_desc.mag_filter.to_vk())
             .min_filter(sampler_desc.min_filter.to_vk())
@@ -509,16 +442,12 @@ impl InnerDevice {
 
         let sampler = unsafe { self.handle.create_sampler(&create_info, None).expect("Failed to create sampler") };
 
-        let id = unsafe { (&mut *self.sampler_pool.get()).add(SamplerSlot { handle: sampler }) };
-
-        return SamplerId { id: id };
+        return Sampler { handle: sampler };
     }
 
-    pub(crate) fn destroy_sampler(&self, sampler_id: SamplerId) {
-        let sampler = unsafe { (&mut *self.sampler_pool.get()).delete(sampler_id.id) };
-
+    pub(crate) fn destroy_sampler(&self, sampler_id: Sampler) {
         unsafe {
-            self.handle.destroy_sampler(sampler.handle, None);
+            self.handle.destroy_sampler(sampler_id.handle, None);
         };
     }
 }
@@ -526,24 +455,18 @@ impl InnerDevice {
 // Descriptor //
 impl InnerDevice {
     pub(crate) fn write_buffer(&self, buffer_write_info: &BufferWriteInfo) {
-        let buffer = unsafe { (&mut *self.buffer_pool.get()).get_ref(buffer_write_info.buffer.id) };
-
-        self.bindless_descriptors.write_buffer(buffer.address, buffer_write_info.index);
+        self.bindless_descriptors.write_buffer(buffer_write_info.buffer.address, buffer_write_info.index);
     }
 
     pub(crate) fn write_image(&self, image_write_info: &ImageWriteInfo) {
-        let img_view = unsafe { (&mut *self.image_view_pool.get()).get_ref(image_write_info.view.id) };
-
         match image_write_info.image_descriptor_type {
-            ImageDescriptorType::SampledImage => self.bindless_descriptors.write_sampled_image(&self.handle, img_view.handle, image_write_info.index),
-            ImageDescriptorType::StorageImage => self.bindless_descriptors.write_storage_image(&self.handle, img_view.handle, image_write_info.index),
+            ImageDescriptorType::SampledImage => self.bindless_descriptors.write_sampled_image(&self.handle, image_write_info.view.handle, image_write_info.index),
+            ImageDescriptorType::StorageImage => self.bindless_descriptors.write_storage_image(&self.handle, image_write_info.view.handle, image_write_info.index),
         }
     }
 
     pub(crate) fn write_sampler(&self, sampler_write_info: &SamplerWriteInfo) {
-        let sampler = unsafe { (&mut *self.sampler_pool.get()).get_ref(sampler_write_info.sampler.id) };
-
-        self.bindless_descriptors.write_sampler(&self.handle, sampler.handle, sampler_write_info.index);
+        self.bindless_descriptors.write_sampler(&self.handle, sampler_write_info.sampler.handle, sampler_write_info.index);
     }
 }
 
@@ -683,56 +606,11 @@ impl InnerDevice {
 
 impl Drop for InnerDevice {
     fn drop(&mut self) {
-        let buffer_pool = unsafe { &mut (*self.buffer_pool.get()) };
-        let image_pool = unsafe { &mut (*self.image_pool.get()) };
-        let image_view_pool = unsafe { &mut (*self.image_view_pool.get()) };
-        let sampler_pool = unsafe { &mut (*self.sampler_pool.get()) };
-
-        for page in &mut buffer_pool.data {
-            for (res, _) in page {
-                if let Some(slot) = res.take() {
-                    unsafe {
-                        self.allocator.get().as_mut().unwrap().free(slot.allocation).expect("Failed to deallocate buffer");
-                        self.handle.destroy_buffer(slot.handle, None);
-                    }
-                }
-            }
-        }
-
-        for page in &mut image_pool.data {
-            for (res, _) in page {
-                if let Some(slot) = res.take() {
-                    unsafe {
-                        self.allocator.get().as_mut().unwrap().free(slot.allocation).expect("Failed to deallocate buffer");
-                        self.handle.destroy_image(slot.handle, None);
-                    }
-                }
-            }
-        }
-
-        for page in &mut image_view_pool.data {
-            for (res, _) in page {
-                if let Some(slot) = res.take() {
-                    unsafe {
-                        self.handle.destroy_image_view(slot.handle, None);
-                    }
-                }
-            }
-        }
-
-        for page in &mut sampler_pool.data {
-            for (res, _) in page {
-                if let Some(slot) = res.take() {
-                    unsafe {
-                        self.handle.destroy_sampler(slot.handle, None);
-                    }
-                }
-            }
-        }
-
         unsafe {
-            self.bindless_descriptors.cleanup(&self.handle, &mut (*self.allocator.get()));
-            std::ptr::drop_in_place(&mut self.allocator);
+            self.handle.device_wait_idle().unwrap();
+            let buff = self.bindless_descriptors.cleanup(&self.handle);
+            self.destroy_buffer(buff);
+            ManuallyDrop::drop(&mut self.allocator);
             self.handle.destroy_device(None);
         }
     }

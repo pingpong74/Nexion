@@ -2,10 +2,7 @@ use ash::vk;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
-use crate::{
-    backend::{device::InnerDevice, pipelines::InnerPipelineManager},
-    *,
-};
+use crate::{backend::device::InnerDevice, *};
 
 /// Not thread safe!!
 /// This is because normal vulkan command pools arent hread safe either
@@ -17,7 +14,6 @@ pub struct CommandRecorder {
     pub(crate) current_commad_buffer: vk::CommandBuffer,
     pub(crate) queue_type: QueueType,
     pub(crate) device: Arc<InnerDevice>,
-    pub(crate) pipeline_manager: Arc<InnerPipelineManager>,
 }
 
 impl CommandRecorder {
@@ -177,11 +173,11 @@ impl CommandRecorder {
         }
     }
 
-    pub fn set_push_constants<T>(&self, push_constants: &T, pipeline: Pipeline) {
+    pub fn set_push_constants<T>(&self, push_constants: &T, pipeline: &Pipeline) {
         let data_ptr = push_constants as *const T as *const u8;
         let data_size = std::mem::size_of::<T>();
 
-        let slot = unsafe { &(*self.pipeline_manager.pipelines.get()) }.get_ref(pipeline.get_raw());
+        let slot = pipeline.get_slot();
         unsafe {
             self.device
                 .handle
@@ -189,15 +185,15 @@ impl CommandRecorder {
         }
     }
 
-    pub fn bind_pipeline(&self, pipeline: Pipeline) {
-        let slot = unsafe { &(*self.pipeline_manager.pipelines.get()) }.get_ref(pipeline.get_raw());
+    pub fn bind_pipeline(&self, pipeline: &Pipeline) {
+        let slot = pipeline.get_slot();
         unsafe {
             self.device.handle.cmd_bind_descriptor_sets(self.current_commad_buffer, slot.bind_point, slot.layout, 0, &[self.device.bindless_descriptors.set], &[]);
             self.device.handle.cmd_bind_pipeline(self.current_commad_buffer, slot.bind_point, slot.pipeline);
         }
     }
 
-    pub fn bind_vertex_buffer(&mut self, buffer_id: BufferId, offset: u64) {
+    pub fn bind_vertex_buffer(&mut self, buffer_id: Buffer, offset: u64) {
         let buffer = [self.check_and_remeber_buffer_id(buffer_id)];
         let offset = [offset];
 
@@ -206,7 +202,7 @@ impl CommandRecorder {
         }
     }
 
-    pub fn bind_index_buffer(&mut self, buffer_id: BufferId, offset: u64, index_type: IndexType) {
+    pub fn bind_index_buffer(&mut self, buffer_id: Buffer, offset: u64, index_type: IndexType) {
         let buffer = self.check_and_remeber_buffer_id(buffer_id);
 
         unsafe {
@@ -497,21 +493,16 @@ impl CommandRecorder {
 }
 
 impl CommandRecorder {
-    fn check_and_remeber_image_id(&mut self, id: ImageId) -> vk::Image {
-        let img = unsafe { (&mut *self.device.image_pool.get()).get_ref(id.id) };
-
-        return img.handle;
+    fn check_and_remeber_image_id(&mut self, id: Image) -> vk::Image {
+        return id.handle;
     }
 
-    fn check_and_remeber_buffer_id(&mut self, id: BufferId) -> vk::Buffer {
-        let buffer = unsafe { (&mut *self.device.buffer_pool.get()).get_ref(id.id) };
-
-        return buffer.handle;
+    fn check_and_remeber_buffer_id(&mut self, id: Buffer) -> vk::Buffer {
+        return id.handle;
     }
 
-    fn check_and_remeber_image_view_id(&mut self, id: ImageViewId) -> vk::ImageView {
-        let img_view = unsafe { (&mut *self.device.image_view_pool.get()).get_ref(id.id) };
-        return img_view.handle;
+    fn check_and_remeber_image_view_id(&mut self, id: ImageView) -> vk::ImageView {
+        return id.handle;
     }
 
     pub(crate) fn new_cmd_buffer(&self) -> vk::CommandBuffer {
@@ -523,7 +514,7 @@ impl CommandRecorder {
     }
 
     pub(crate) fn flush_descriptors(&mut self) {
-        let buffer = self.device.bindless_descriptors.device_address_buffer.as_ref().unwrap();
+        let buffer = self.device.bindless_descriptors.device_address_buffer;
         let address_data = self.device.bindless_descriptors.get_addresses();
 
         unsafe {

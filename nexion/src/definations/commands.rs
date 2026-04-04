@@ -3,7 +3,7 @@ use std::u64;
 
 use crate::*;
 
-use crate::{BufferId, ExecutableCommandBuffer, Fence, ImageId, ImageViewId, Semaphore};
+use crate::{Buffer, ExecutableCommandBuffer, Fence, Image, ImageView, Semaphore};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum QueueType {
@@ -149,10 +149,10 @@ impl ClearValue {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RenderingAttachment {
-    pub image_view: ImageViewId,
+    pub image_view: ImageView,
     pub image_layout: ImageLayout,
     pub resolve_mode: ResolveMode,
-    pub resolve_image_view: Option<ImageViewId>,
+    pub resolve_image_view: Option<ImageView>,
     pub resolve_image_layout: ImageLayout,
     pub load_op: LoadOp,
     pub store_op: StoreOp,
@@ -162,7 +162,7 @@ pub struct RenderingAttachment {
 impl Default for RenderingAttachment {
     fn default() -> Self {
         Self {
-            image_view: ImageViewId { id: u64::max_value() },
+            image_view: ImageView::null(),
             image_layout: ImageLayout::Undefined,
             resolve_image_view: None,
             resolve_image_layout: ImageLayout::Undefined,
@@ -234,7 +234,7 @@ pub struct DrawIndirectCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawIndirectInfo {
-    pub buffer: BufferId,
+    pub buffer: Buffer,
     pub offset: u64,
     pub draw_count: u32,
     pub stride: u32,
@@ -242,7 +242,7 @@ pub struct DrawIndirectInfo {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawIndexedIndirectInfo {
-    pub buffer: BufferId,
+    pub buffer: Buffer,
     pub offset: u64,
     pub draw_count: u32,
     pub stride: u32,
@@ -250,9 +250,9 @@ pub struct DrawIndexedIndirectInfo {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawIndirectCountInfo {
-    pub buffer: BufferId,
+    pub buffer: Buffer,
     pub offset: u64,
-    pub count_buffer: BufferId,
+    pub count_buffer: Buffer,
     pub count_offset: u64,
     pub max_draw_count: u32,
     pub stride: u32,
@@ -260,9 +260,9 @@ pub struct DrawIndirectCountInfo {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawIndexedIndirectCountInfo {
-    pub buffer: BufferId,
+    pub buffer: Buffer,
     pub offset: u64,
-    pub count_buffer: BufferId,
+    pub count_buffer: Buffer,
     pub count_offset: u64,
     pub max_draw_count: u32,
     pub stride: u32,
@@ -278,7 +278,7 @@ pub struct DispatchInfo {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DispatchIndirectInfo {
-    pub buffer: BufferId,
+    pub buffer: Buffer,
     pub offset: u64,
 }
 
@@ -292,29 +292,29 @@ pub struct CopyRegion {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BufferCopyInfo<'a> {
-    pub src_buffer: BufferId,
-    pub dst_buffer: BufferId,
+    pub src_buffer: Buffer,
+    pub dst_buffer: Buffer,
     pub regions: &'a [CopyRegion],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BufferFillInfo {
-    pub buffer: BufferId,
+    pub buffer: Buffer,
     pub offset: u64,
     pub size: u64,
     pub data: u32,
 }
 
 pub struct BufferUpdateInfo<'a, T: Copy> {
-    pub buffer: BufferId,
+    pub buffer: Buffer,
     pub offset: u64,
     pub data: &'a [T],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BufferImageCopyInfo {
-    pub buffer: BufferId,
-    pub image: ImageId,
+    pub buffer: Buffer,
+    pub image: Image,
     pub dst_image_layout: ImageLayout,
     pub region: BufferImageCopyRegion,
 }
@@ -331,9 +331,9 @@ pub struct BufferImageCopyRegion {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImageCopyInfo {
-    pub src_image: ImageId,
+    pub src_image: Image,
     pub src_image_layout: ImageLayout,
-    pub dst_image: ImageId,
+    pub dst_image: Image,
     pub dst_image_layout: ImageLayout,
     pub region: ImageCopyRegion,
 }
@@ -349,9 +349,9 @@ pub struct ImageCopyRegion {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlitInfo<'a> {
-    pub src_image: ImageId,
+    pub src_image: Image,
     pub src_layout: ImageLayout,
-    pub dst_image: ImageId,
+    pub dst_image: Image,
     pub dst_layout: ImageLayout,
     pub regions: &'a [BlitRegion],
     pub filter: Filter,
@@ -490,7 +490,7 @@ impl Default for MemoryBarrier {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImageBarrier {
-    pub image: ImageId,
+    pub image: Image,
     pub old_layout: ImageLayout,
     pub new_layout: ImageLayout,
     pub src_stage: PipelineStage,
@@ -505,7 +505,7 @@ pub struct ImageBarrier {
 impl Default for ImageBarrier {
     fn default() -> Self {
         return ImageBarrier {
-            image: ImageId::null(),
+            image: Image::null(),
             old_layout: ImageLayout::Undefined,
             new_layout: ImageLayout::Undefined,
             src_stage: PipelineStage::TopOfPipe,
@@ -521,7 +521,7 @@ impl Default for ImageBarrier {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BufferBarrier {
-    pub buffer: BufferId,
+    pub buffer: Buffer,
     pub src_stage: PipelineStage,
     pub dst_stage: PipelineStage,
     pub src_access: AccessType,
@@ -535,7 +535,7 @@ pub struct BufferBarrier {
 impl Default for BufferBarrier {
     fn default() -> Self {
         return BufferBarrier {
-            buffer: BufferId { id: u64::MAX },
+            buffer: Buffer::null(),
             src_stage: PipelineStage::TopOfPipe,
             dst_stage: PipelineStage::BottomOfPipe,
             src_access: AccessType::ColorAttachmentRead,

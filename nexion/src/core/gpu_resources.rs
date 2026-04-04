@@ -1,63 +1,81 @@
-use std::u64;
+use ash::vk;
+
+use crate::backend::{gpu_resources::AllocationId, pipelines::PipelineSlot};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-pub struct BufferId {
-    pub(crate) id: u64,
+pub struct Buffer {
+    pub(crate) handle: vk::Buffer,
+    pub(crate) address: vk::DeviceAddress,
+    pub(crate) allocation: AllocationId,
 }
 
-impl BufferId {
-    pub const fn null() -> BufferId {
-        return BufferId { id: u64::MAX };
+impl Buffer {
+    pub const fn null() -> Buffer {
+        return Buffer {
+            handle: vk::Buffer::null(),
+            address: 0,
+            allocation: AllocationId::null(),
+        };
+    }
+
+    pub fn get_device_address(&self) -> vk::DeviceSize {
+        return self.address;
     }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-pub struct ImageId {
-    pub(crate) id: u64,
+pub struct Image {
+    pub(crate) handle: vk::Image,
+    pub(crate) format: vk::Format,
+    pub(crate) allocation: AllocationId,
 }
 
-impl ImageId {
-    pub const fn null() -> ImageId {
-        return ImageId { id: u64::MAX };
+impl Image {
+    pub const fn null() -> Image {
+        return Image {
+            handle: vk::Image::null(),
+            format: vk::Format::R16G16B16_UINT,
+            allocation: AllocationId::null(),
+        };
     }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-pub struct SamplerId {
-    pub(crate) id: u64,
+pub struct Sampler {
+    pub(crate) handle: vk::Sampler,
 }
 
-impl SamplerId {
-    pub const fn null() -> SamplerId {
-        return SamplerId { id: u64::MAX };
+impl Sampler {
+    pub const fn null() -> Sampler {
+        return Sampler { handle: vk::Sampler::null() };
     }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
-pub struct ImageViewId {
-    pub(crate) id: u64,
+pub struct ImageView {
+    pub(crate) handle: vk::ImageView,
+    pub(crate) image: vk::Image,
 }
 
-impl ImageViewId {
-    pub const fn null() -> ImageViewId {
-        return ImageViewId { id: u64::MAX };
+impl ImageView {
+    pub const fn null() -> ImageView {
+        return ImageView {
+            handle: vk::ImageView::null(),
+            image: vk::Image::null(),
+        };
     }
 }
 
 // pipelines
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Eq, PartialEq)]
 pub enum Pipeline {
-    Rasterization(u64),
-    Compute(u64),
+    Rasterization(PipelineSlot),
+    Compute(PipelineSlot),
 }
 
 impl Pipeline {
-    pub const fn null() -> Pipeline {
-        return Pipeline::Rasterization(u64::MAX);
-    }
-
-    pub(crate) fn get_raw(&self) -> u64 {
+    pub(crate) fn get_slot(&self) -> PipelineSlot {
         return match self {
             Pipeline::Compute(id) => *id,
             Pipeline::Rasterization(id) => *id,

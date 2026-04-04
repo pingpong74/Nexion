@@ -37,19 +37,19 @@ impl VulkanContext {
     delegate! {
         to self.device {
             //Buffer
-            pub fn create_buffer(&self, buffer_desc: &BufferDescription) -> BufferId;
-            pub fn destroy_buffer(&self, id: BufferId);
-            pub fn write_data_to_buffer<T: Copy>(&self, buffer_id: BufferId, data: &[T]);
-            pub fn get_raw_ptr(&self, buffer_id: BufferId) -> *mut u8;
+            pub fn create_buffer(&self, buffer_desc: &BufferDescription) -> Buffer;
+            pub fn destroy_buffer(&self, id: Buffer);
+            pub fn write_data_to_buffer<T: Copy>(&self, buffer_id: Buffer, data: &[T]);
+            pub fn get_raw_ptr(&self, buffer_id: Buffer) -> *mut u8;
             //Image
-            pub fn create_image(&self, image_desc: &ImageDescription) -> ImageId;
-            pub fn destroy_image(&self, image_id: ImageId);
+            pub fn create_image(&self, image_desc: &ImageDescription) -> Image;
+            pub fn destroy_image(&self, image_id: Image);
             //Image view
-            pub fn create_image_view(&self, image_id: ImageId, image_view_desc: &ImageViewDescription) -> ImageViewId;
-            pub fn destroy_image_view(&self, image_view_id: ImageViewId);
+            pub fn create_image_view(&self, image_id: Image, image_view_desc: &ImageViewDescription) -> ImageView;
+            pub fn destroy_image_view(&self, image_view_id: ImageView);
             //Sampler
-            pub fn create_sampler(&self, sampler_desc: &SamplerDescription) -> SamplerId;
-            pub fn destroy_sampler(&self, sampler_id: SamplerId);
+            pub fn create_sampler(&self, sampler_desc: &SamplerDescription) -> Sampler;
+            pub fn destroy_sampler(&self, sampler_id: Sampler);
             //Texture
             pub fn create_texture(&self, image_desc: &ImageDescription, image_view_desc: &ImageViewDescription, index: u32) -> Texture;
             pub fn destory_texture(&self, texture: Texture);

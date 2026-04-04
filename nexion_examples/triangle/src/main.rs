@@ -25,10 +25,10 @@ struct VulkanApp {
     device: Device,
     swapchain: Swapchain,
     raster_pipeline: Pipeline,
-    vertex_buffer: BufferId,
-    color_buffer: BufferId,
+    vertex_buffer: Buffer,
+    color_buffer: Buffer,
     texture: Texture,
-    texture_sampler: SamplerId,
+    texture_sampler: Sampler,
     time: f32,
     frame_data: [CommandRecorder; FRAME_IN_FLIGHT],
 }
@@ -77,6 +77,11 @@ impl VulkanApp {
                     color: &[Format::Rgba16Float],
                     depth: None,
                     stencil: None,
+                },
+                push_constants: PushConstantsDescription {
+                    stage_flags: ShaderStages::ALL,
+                    offset: 0,
+                    size: 8,
                 },
                 ..Default::default()
             });
@@ -297,10 +302,10 @@ impl VulkanApp {
         });
 
         self.frame_data[curr_frame].set_push_constants(
-            &self.device.get_buffer_address(self.color_buffer),
-            self.raster_pipeline,
+            &self.color_buffer.get_device_address(),
+            &self.raster_pipeline,
         );
-        self.frame_data[curr_frame].bind_pipeline(self.raster_pipeline);
+        self.frame_data[curr_frame].bind_pipeline(&self.raster_pipeline);
         self.frame_data[curr_frame].set_viewport_and_scissor(size.width, size.height);
         self.frame_data[curr_frame].bind_vertex_buffer(self.vertex_buffer, 0);
         self.frame_data[curr_frame].draw(6, 1, 0, 0);
@@ -345,6 +350,8 @@ impl Drop for VulkanApp {
 
         self.device.destory_texture(self.texture);
         self.device.destroy_sampler(self.texture_sampler);
+
+        self.device.destroy_pipeline(self.raster_pipeline);
     }
 }
 

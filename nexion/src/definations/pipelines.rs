@@ -1,12 +1,12 @@
 use crate::*;
-use crate::{BufferId, ImageViewId, SamplerId};
+use crate::{Buffer, ImageView, Sampler};
 use ash::vk;
 use std::{ops::BitOr, u64};
 
 ////Descriptors////
 
 pub struct BufferWriteInfo {
-    pub buffer: BufferId,
+    pub buffer: Buffer,
     pub offset: u64,
     pub range: u64,
     pub index: u32,
@@ -15,7 +15,7 @@ pub struct BufferWriteInfo {
 impl Default for BufferWriteInfo {
     fn default() -> Self {
         return BufferWriteInfo {
-            buffer: BufferId::null(),
+            buffer: Buffer::null(),
             offset: 0,
             range: 0,
             index: 0,
@@ -29,7 +29,7 @@ pub enum ImageDescriptorType {
 }
 
 pub struct ImageWriteInfo {
-    pub view: ImageViewId,
+    pub view: ImageView,
     pub image_descriptor_type: ImageDescriptorType,
     pub index: u32,
 }
@@ -37,7 +37,7 @@ pub struct ImageWriteInfo {
 impl Default for ImageWriteInfo {
     fn default() -> Self {
         return ImageWriteInfo {
-            view: ImageViewId::null(),
+            view: ImageView::null(),
             image_descriptor_type: ImageDescriptorType::SampledImage,
             index: 0,
         };
@@ -45,13 +45,13 @@ impl Default for ImageWriteInfo {
 }
 
 pub struct SamplerWriteInfo {
-    pub sampler: SamplerId,
+    pub sampler: Sampler,
     pub index: u32,
 }
 
 impl Default for SamplerWriteInfo {
     fn default() -> Self {
-        return SamplerWriteInfo { sampler: SamplerId::null(), index: 0 };
+        return SamplerWriteInfo { sampler: Sampler::null(), index: 0 };
     }
 }
 
@@ -239,7 +239,7 @@ impl<'a> Default for PipelineOutputs<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ShaderStages(pub(crate) vk::ShaderStageFlags);
 
 impl ShaderStages {
@@ -290,7 +290,7 @@ impl InputTopology {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct PushConstantsDescription {
     pub stage_flags: ShaderStages,
     pub offset: u32,

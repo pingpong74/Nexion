@@ -1,17 +1,13 @@
 use ash::vk;
-use std::{cell::UnsafeCell, path::PathBuf};
+use std::path::PathBuf;
 
-use crate::{
-    Pipeline, PushConstantsDescription,
-    backend::{device::InnerDevice, gpu_resources::ResourcePool},
-};
-
+use crate::{Pipeline, PushConstantsDescription, backend::device::InnerDevice};
 
 use crate::{ComputePipelineDescription, GeometryStage, RasterizationPipelineDescription};
 use std::{fs, path::Path, process::Command, sync::Arc};
 
-#[derive(Clone, Copy)]
-pub(crate) struct PipelineSlot {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PipelineSlot {
     pub(crate) pipeline: vk::Pipeline,
     pub(crate) layout: vk::PipelineLayout,
     pub(crate) bind_point: vk::PipelineBindPoint,
@@ -20,7 +16,6 @@ pub(crate) struct PipelineSlot {
 
 pub(crate) struct InnerPipelineManager {
     pub(crate) desc_layout: vk::DescriptorSetLayout,
-    pub(crate) pipelines: UnsafeCell<ResourcePool<PipelineSlot>>,
     pub(crate) device: Arc<InnerDevice>,
 }
 
@@ -35,7 +30,6 @@ impl InnerPipelineManager {
 
         return InnerPipelineManager {
             desc_layout: device.bindless_descriptors.layout,
-            pipelines: UnsafeCell::new(ResourcePool::new()),
             device: device,
         };
     }
@@ -221,13 +215,11 @@ impl InnerPipelineManager {
             }
         }
 
-        let raw_id = unsafe {
-            (&mut *self.pipelines.get()).add(PipelineSlot {
-                pipeline: pipeline,
-                layout: pipeline_layout,
-                bind_point: vk::PipelineBindPoint::GRAPHICS,
-                push_constants_info: desc.push_constants,
-            })
+        let raw_id = PipelineSlot {
+            pipeline: pipeline,
+            layout: pipeline_layout,
+            bind_point: vk::PipelineBindPoint::GRAPHICS,
+            push_constants_info: desc.push_constants,
         };
 
         return Pipeline::Rasterization(raw_id);
@@ -262,39 +254,20 @@ impl InnerPipelineManager {
             self.device.handle.destroy_shader_module(shader_module, None);
         }
 
-        let raw_id = unsafe {
-            (&mut *self.pipelines.get()).add(PipelineSlot {
-                pipeline: pipeline,
-                layout: pipeline_layout,
-                bind_point: vk::PipelineBindPoint::COMPUTE,
-                push_constants_info: compute_pipeline_desc.push_constants,
-            })
-        };
-
-        return Pipeline::Compute(raw_id);
+        return Pipeline::Compute(PipelineSlot {
+            pipeline: pipeline,
+            layout: pipeline_layout,
+            bind_point: vk::PipelineBindPoint::COMPUTE,
+            push_constants_info: compute_pipeline_desc.push_constants,
+        });
     }
 
     pub(crate) fn destroy_pipeline(&self, pipeline: Pipeline) {
-        let slot = unsafe { (&mut *self.pipelines.get()).delete(pipeline.get_raw()) };
+        let slot = pipeline.get_slot();
 
         unsafe {
             self.device.handle.destroy_pipeline_layout(slot.layout, None);
             self.device.handle.destroy_pipeline(slot.pipeline, None);
-        }
-    }
-}
-
-impl Drop for InnerPipelineManager {
-    fn drop(&mut self) {
-        let pipelines = unsafe { &mut (*self.pipelines.get()) };
-
-        for page in pipelines.data.iter() {
-            for (res, _) in page {
-                res.map(|slot| unsafe {
-                    self.device.handle.destroy_pipeline_layout(slot.layout, None);
-                    self.device.handle.destroy_pipeline(slot.pipeline, None);
-                });
-            }
         }
     }
 }

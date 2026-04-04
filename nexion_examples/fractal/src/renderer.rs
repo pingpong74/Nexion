@@ -98,7 +98,7 @@ impl Renderer {
 
         self.frame_data[curr_frame].begin_recording(CommandBufferUsage::OneTimeSubmit);
 
-        self.frame_data[curr_frame].set_push_constants(&push_constants, self.raster_pipeline);
+        self.frame_data[curr_frame].set_push_constants(&push_constants, &self.raster_pipeline);
 
         self.frame_data[curr_frame].pipeline_barrier(&[Barrier::Image(ImageBarrier {
             image: acquired_image.image,
@@ -132,7 +132,7 @@ impl Renderer {
             stencil_attachment: None,
         });
 
-        self.frame_data[curr_frame].bind_pipeline(self.raster_pipeline);
+        self.frame_data[curr_frame].bind_pipeline(&self.raster_pipeline);
         self.frame_data[curr_frame].set_viewport_and_scissor(size.width, size.height);
         self.frame_data[curr_frame].draw(3, 1, 0, 0);
 
@@ -165,5 +165,12 @@ impl Renderer {
         });
 
         self.vk_context.present();
+    }
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        self.vk_context.wait_idle();
+        self.vk_context.destroy_pipeline(self.raster_pipeline);
     }
 }
