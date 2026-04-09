@@ -273,10 +273,10 @@ impl VulkanApp {
             image: acquired_image.image,
             old_layout: ImageLayout::Undefined,
             new_layout: ImageLayout::ColorAttachment,
-            src_stage: PipelineStage::TopOfPipe,
-            dst_stage: PipelineStage::ColorAttachmentOutput,
-            src_access: AccessType::None,
-            dst_access: AccessType::ColorAttachmentWrite,
+            src_stage: PipelineStage::TOP_OF_PIPE,
+            dst_stage: PipelineStage::COLOR_ATTACHMENT_OUTPUT,
+            src_access: AccessType::NONE,
+            dst_access: AccessType::COLOR_ATTACHMENT_WRITE,
             ..Default::default()
         })]);
 
@@ -288,7 +288,7 @@ impl VulkanApp {
                     height: size.height,
                 },
             },
-            rendering_flags: RenderingFlags::None,
+            rendering_flags: RenderingFlags::NONE,
             view_mask: 0,
             layer_count: 1,
             color_attachments: &[RenderingAttachment {
@@ -315,10 +315,10 @@ impl VulkanApp {
             image: acquired_image.image,
             old_layout: ImageLayout::ColorAttachment,
             new_layout: ImageLayout::PresentSrc,
-            src_stage: PipelineStage::ColorAttachmentOutput,
-            dst_stage: PipelineStage::BottomOfPipe,
-            src_access: AccessType::ColorAttachmentWrite,
-            dst_access: AccessType::None,
+            src_stage: PipelineStage::COLOR_ATTACHMENT_OUTPUT,
+            dst_stage: PipelineStage::BOTTOM_OF_PIPE,
+            src_access: AccessType::COLOR_ATTACHMENT_WRITE,
+            dst_access: AccessType::NONE,
             ..Default::default()
         })]);
         let exec_buffer = self.frame_data[curr_frame].end_recording();
@@ -328,12 +328,12 @@ impl VulkanApp {
             command_buffers: &[exec_buffer],
             wait_semaphores: &[SemaphoreInfo {
                 semaphore: acquired_image.image_semaphore,
-                pipeline_stage: PipelineStage::ColorAttachmentOutput,
+                pipeline_stage: PipelineStage::COLOR_ATTACHMENT_OUTPUT,
                 value: None,
             }],
             signal_semaphores: &[SemaphoreInfo {
                 semaphore: acquired_image.present_semaphore,
-                pipeline_stage: PipelineStage::BottomOfPipe,
+                pipeline_stage: PipelineStage::BOTTOM_OF_PIPE,
                 value: None,
             }],
         });

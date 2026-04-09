@@ -1,14 +1,16 @@
 mod builder;
 mod resources;
 
-use crate::{AccessType, ImageLayout, ImageView, PipelineStage, QueueType};
+use crate::{AccessType, CommandRecorder, ImageLayout, ImageViewDescription, PipelineStage, QueueType};
 
 pub use builder::TaskGraphBuilder;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TaskGraphImageId {
     pub(crate) index: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TaskGraphBufferId {
     pub(crate) index: u32,
 }
@@ -16,7 +18,7 @@ pub struct TaskGraphBufferId {
 pub enum Attachment {
     Image {
         image: TaskGraphImageId,
-        image_view: ImageView,
+        image_view_desc: ImageViewDescription,
         stage: PipelineStage,
         access: AccessType,
         layout: ImageLayout,
@@ -34,4 +36,6 @@ pub struct TaskDescription {
     pub attachments: Vec<Attachment>,
 }
 
-pub struct TaskGraphInterface {}
+pub struct TaskGraphInterface<'s> {
+    pub recorder: &'s mut CommandRecorder,
+}

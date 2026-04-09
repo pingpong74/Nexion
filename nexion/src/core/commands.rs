@@ -56,11 +56,7 @@ impl CommandRecorder {
 
         for color_attachement in rendering_begin_info.color_attachments {
             let image_view = self.check_and_remeber_image_view_id(color_attachement.image_view);
-            let resolve_image_view = if color_attachement.resolve_image_view.is_some() {
-                self.check_and_remeber_image_view_id(color_attachement.resolve_image_view.unwrap())
-            } else {
-                vk::ImageView::null()
-            };
+            let resolve_image_view = if color_attachement.resolve_image_view.is_some() { self.check_and_remeber_image_view_id(color_attachement.resolve_image_view.unwrap()) } else { vk::ImageView::null() };
 
             color_attachment_info.push(
                 vk::RenderingAttachmentInfo::default()
@@ -75,15 +71,10 @@ impl CommandRecorder {
             )
         }
 
-        let mut rendering_info = vk::RenderingInfo::default()
-            .flags(rendering_begin_info.rendering_flags.to_vk())
-            .color_attachments(color_attachment_info.as_slice())
-            .layer_count(rendering_begin_info.layer_count)
-            .view_mask(rendering_begin_info.view_mask)
-            .render_area(vk::Rect2D {
-                extent: rendering_begin_info.render_area.extent.to_vk(),
-                offset: rendering_begin_info.render_area.offset.to_vk(),
-            });
+        let mut rendering_info = vk::RenderingInfo::default().flags(rendering_begin_info.rendering_flags.to_vk()).color_attachments(color_attachment_info.as_slice()).layer_count(rendering_begin_info.layer_count).view_mask(rendering_begin_info.view_mask).render_area(vk::Rect2D {
+            extent: rendering_begin_info.render_area.extent.to_vk(),
+            offset: rendering_begin_info.render_area.offset.to_vk(),
+        });
 
         let depth_attachment_info: vk::RenderingAttachmentInfo;
         let stencil_attachment_info: vk::RenderingAttachmentInfo;
@@ -93,11 +84,7 @@ impl CommandRecorder {
             let depth_attachment = rendering_begin_info.depth_attachment.as_ref().unwrap();
 
             let image_view = self.check_and_remeber_image_view_id(depth_attachment.image_view);
-            let resolve_image_view = if depth_attachment.resolve_image_view.is_some() {
-                self.check_and_remeber_image_view_id(depth_attachment.resolve_image_view.unwrap())
-            } else {
-                vk::ImageView::null()
-            };
+            let resolve_image_view = if depth_attachment.resolve_image_view.is_some() { self.check_and_remeber_image_view_id(depth_attachment.resolve_image_view.unwrap()) } else { vk::ImageView::null() };
 
             depth_attachment_info = vk::RenderingAttachmentInfo::default()
                 .resolve_mode(depth_attachment.resolve_mode.to_vk())
@@ -116,11 +103,7 @@ impl CommandRecorder {
             let stencil_attachment = rendering_begin_info.stencil_attachment.as_ref().unwrap();
 
             let image_view = self.check_and_remeber_image_view_id(stencil_attachment.image_view);
-            let resolve_image_view = if stencil_attachment.resolve_image_view.is_some() {
-                self.check_and_remeber_image_view_id(stencil_attachment.resolve_image_view.unwrap())
-            } else {
-                vk::ImageView::null()
-            };
+            let resolve_image_view = if stencil_attachment.resolve_image_view.is_some() { self.check_and_remeber_image_view_id(stencil_attachment.resolve_image_view.unwrap()) } else { vk::ImageView::null() };
 
             stencil_attachment_info = vk::RenderingAttachmentInfo::default()
                 .resolve_mode(stencil_attachment.resolve_mode.to_vk())
@@ -167,7 +150,10 @@ impl CommandRecorder {
                 0,
                 &[vk::Rect2D {
                     offset: vk::Offset2D { x: 0, y: 0 },
-                    extent: vk::Extent2D { width: width, height: height },
+                    extent: vk::Extent2D {
+                        width: width,
+                        height: height,
+                    },
                 }],
             );
         }
@@ -179,9 +165,7 @@ impl CommandRecorder {
 
         let slot = pipeline.get_slot();
         unsafe {
-            self.device
-                .handle
-                .cmd_push_constants(self.current_commad_buffer, slot.layout, slot.push_constants_info.stage_flags.to_vk(), 0, std::slice::from_raw_parts(data_ptr, data_size));
+            self.device.handle.cmd_push_constants(self.current_commad_buffer, slot.layout, slot.push_constants_info.stage_flags.to_vk(), 0, std::slice::from_raw_parts(data_ptr, data_size));
         }
     }
 
@@ -241,9 +225,7 @@ impl CommandRecorder {
         let buf = self.check_and_remeber_buffer_id(info.buffer);
         let count_buf = self.check_and_remeber_buffer_id(info.count_buffer);
         unsafe {
-            self.device
-                .handle
-                .cmd_draw_indirect_count(self.current_commad_buffer, buf, info.offset, count_buf, info.count_offset, info.max_draw_count, info.stride);
+            self.device.handle.cmd_draw_indirect_count(self.current_commad_buffer, buf, info.offset, count_buf, info.count_offset, info.max_draw_count, info.stride);
         }
     }
 
@@ -251,9 +233,7 @@ impl CommandRecorder {
         let buf = self.check_and_remeber_buffer_id(info.buffer);
         let count_buf = self.check_and_remeber_buffer_id(info.count_buffer);
         unsafe {
-            self.device
-                .handle
-                .cmd_draw_indexed_indirect_count(self.current_commad_buffer, buf, info.offset, count_buf, info.count_offset, info.max_draw_count, info.stride);
+            self.device.handle.cmd_draw_indexed_indirect_count(self.current_commad_buffer, buf, info.offset, count_buf, info.count_offset, info.max_draw_count, info.stride);
         }
     }
 
@@ -280,13 +260,7 @@ impl CommandRecorder {
         for b in barriers {
             match b {
                 Barrier::Memory(mem_barrier) => {
-                    mem_barriers.push(
-                        vk::MemoryBarrier2::default()
-                            .src_stage_mask(mem_barrier.src_stage.to_vk())
-                            .src_access_mask(mem_barrier.src_access.to_vk())
-                            .dst_stage_mask(mem_barrier.dst_stage.to_vk())
-                            .dst_access_mask(mem_barrier.dst_access.to_vk()),
-                    );
+                    mem_barriers.push(vk::MemoryBarrier2::default().src_stage_mask(mem_barrier.src_stage.to_vk()).src_access_mask(mem_barrier.src_access.to_vk()).dst_stage_mask(mem_barrier.dst_stage.to_vk()).dst_access_mask(mem_barrier.dst_access.to_vk()));
                 }
                 Barrier::Image(img_barrier) => {
                     let img = self.check_and_remeber_image_id(img_barrier.image);
@@ -319,10 +293,7 @@ impl CommandRecorder {
             }
         }
 
-        let dep_info = vk::DependencyInfo::default()
-            .memory_barriers(mem_barriers.as_slice())
-            .image_memory_barriers(image_barriers.as_slice())
-            .buffer_memory_barriers(buffer_barriers.as_slice());
+        let dep_info = vk::DependencyInfo::default().memory_barriers(mem_barriers.as_slice()).image_memory_barriers(image_barriers.as_slice()).buffer_memory_barriers(buffer_barriers.as_slice());
 
         unsafe {
             self.device.handle.cmd_pipeline_barrier2(self.current_commad_buffer, &dep_info);
@@ -334,11 +305,7 @@ impl CommandRecorder {
         let src_buffer = self.check_and_remeber_buffer_id(buffer_copy_info.src_buffer);
         let dst_buffer = self.check_and_remeber_buffer_id(buffer_copy_info.dst_buffer);
 
-        let copy_regions: SmallVec<[vk::BufferCopy2; 4]> = buffer_copy_info
-            .regions
-            .iter()
-            .map(|copy_info| vk::BufferCopy2::default().dst_offset(copy_info.dst_offset).src_offset(copy_info.src_offset).size(copy_info.size))
-            .collect();
+        let copy_regions: SmallVec<[vk::BufferCopy2; 4]> = buffer_copy_info.regions.iter().map(|copy_info| vk::BufferCopy2::default().dst_offset(copy_info.dst_offset).src_offset(copy_info.src_offset).size(copy_info.size)).collect();
 
         let copy_info = vk::CopyBufferInfo2::default().src_buffer(src_buffer).dst_buffer(dst_buffer).regions(copy_regions.as_slice());
 
@@ -379,11 +346,7 @@ impl CommandRecorder {
             .image_offset(info.region.image_offset.to_vk())
             .image_extent(info.region.image_extent.to_vk());
 
-        let copy_info = vk::CopyBufferToImageInfo2::default()
-            .src_buffer(src)
-            .dst_image(dst)
-            .dst_image_layout(info.dst_image_layout.to_vk_layout())
-            .regions(std::slice::from_ref(&region));
+        let copy_info = vk::CopyBufferToImageInfo2::default().src_buffer(src).dst_image(dst).dst_image_layout(info.dst_image_layout.to_vk_layout()).regions(std::slice::from_ref(&region));
 
         unsafe {
             self.device.handle.cmd_copy_buffer_to_image2(self.current_commad_buffer, &copy_info);
@@ -403,11 +366,7 @@ impl CommandRecorder {
             .image_offset(info.region.image_offset.to_vk())
             .image_extent(info.region.image_extent.to_vk());
 
-        let copy_info = vk::CopyImageToBufferInfo2::default()
-            .src_image(src)
-            .src_image_layout(info.dst_image_layout.to_vk_layout())
-            .dst_buffer(dst)
-            .regions(std::slice::from_ref(&region));
+        let copy_info = vk::CopyImageToBufferInfo2::default().src_image(src).src_image_layout(info.dst_image_layout.to_vk_layout()).dst_buffer(dst).regions(std::slice::from_ref(&region));
 
         unsafe {
             self.device.handle.cmd_copy_image_to_buffer2(self.current_commad_buffer, &copy_info);
@@ -419,31 +378,21 @@ impl CommandRecorder {
         let dst = self.check_and_remeber_image_id(info.dst_image);
 
         let src_subresource = vk::ImageSubresourceLayers {
-            aspect_mask: info.region.src_subresource.aspect.to_vk_aspect(),
+            aspect_mask: info.region.src_subresource.aspect.to_vk(),
             mip_level: info.region.src_subresource.mip_level,
             base_array_layer: info.region.src_subresource.base_array_layer,
             layer_count: info.region.src_subresource.layer_count,
         };
         let dst_subresource = vk::ImageSubresourceLayers {
-            aspect_mask: info.region.dst_subresource.aspect.to_vk_aspect(),
+            aspect_mask: info.region.dst_subresource.aspect.to_vk(),
             mip_level: info.region.dst_subresource.mip_level,
             base_array_layer: info.region.dst_subresource.base_array_layer,
             layer_count: info.region.dst_subresource.layer_count,
         };
 
-        let region = vk::ImageCopy2::default()
-            .src_subresource(src_subresource)
-            .src_offset(info.region.src_offset.to_vk())
-            .dst_subresource(dst_subresource)
-            .dst_offset(info.region.dst_offset.to_vk())
-            .extent(info.region.extent.to_vk());
+        let region = vk::ImageCopy2::default().src_subresource(src_subresource).src_offset(info.region.src_offset.to_vk()).dst_subresource(dst_subresource).dst_offset(info.region.dst_offset.to_vk()).extent(info.region.extent.to_vk());
 
-        let copy_info = vk::CopyImageInfo2::default()
-            .src_image(src)
-            .src_image_layout(info.src_image_layout.to_vk_layout())
-            .dst_image(dst)
-            .dst_image_layout(info.dst_image_layout.to_vk_layout())
-            .regions(std::slice::from_ref(&region));
+        let copy_info = vk::CopyImageInfo2::default().src_image(src).src_image_layout(info.src_image_layout.to_vk_layout()).dst_image(dst).dst_image_layout(info.dst_image_layout.to_vk_layout()).regions(std::slice::from_ref(&region));
 
         unsafe {
             self.device.handle.cmd_copy_image2(self.current_commad_buffer, &copy_info);
@@ -460,14 +409,14 @@ impl CommandRecorder {
             .map(|r| {
                 vk::ImageBlit2::default()
                     .src_subresource(vk::ImageSubresourceLayers {
-                        aspect_mask: r.src_subresource.aspect.to_vk_aspect(),
+                        aspect_mask: r.src_subresource.aspect.to_vk(),
                         mip_level: r.src_subresource.mip_level,
                         base_array_layer: r.src_subresource.base_array_layer,
                         layer_count: r.src_subresource.layer_count,
                     })
                     .src_offsets([r.src_offsets[0].to_vk(), r.src_offsets[1].to_vk()])
                     .dst_subresource(vk::ImageSubresourceLayers {
-                        aspect_mask: r.dst_subresource.aspect.to_vk_aspect(),
+                        aspect_mask: r.dst_subresource.aspect.to_vk(),
                         mip_level: r.dst_subresource.mip_level,
                         base_array_layer: r.dst_subresource.base_array_layer,
                         layer_count: r.dst_subresource.layer_count,
@@ -476,13 +425,7 @@ impl CommandRecorder {
             })
             .collect();
 
-        let blit_info = vk::BlitImageInfo2::default()
-            .src_image(src)
-            .src_image_layout(info.src_layout.to_vk_layout())
-            .dst_image(dst)
-            .dst_image_layout(info.dst_layout.to_vk_layout())
-            .regions(&regions)
-            .filter(info.filter.to_vk());
+        let blit_info = vk::BlitImageInfo2::default().src_image(src).src_image_layout(info.src_layout.to_vk_layout()).dst_image(dst).dst_image_layout(info.dst_layout.to_vk_layout()).regions(&regions).filter(info.filter.to_vk());
 
         unsafe {
             self.device.handle.cmd_blit_image2(self.current_commad_buffer, &blit_info);

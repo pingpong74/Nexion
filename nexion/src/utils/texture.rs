@@ -24,9 +24,9 @@ impl Texture {
             image: self.image,
             old_layout: ImageLayout::Undefined,
             new_layout: ImageLayout::TransferDst,
-            src_access: AccessType::None,
-            dst_access: AccessType::TransferWrite,
-            dst_stage: PipelineStage::Transfer,
+            src_access: AccessType::NONE,
+            dst_access: AccessType::TRANSFER_WRITE,
+            dst_stage: PipelineStage::TRANSFER,
             ..Default::default()
         })]);
         recorder.copy_buffer_to_image(&BufferImageCopyInfo {
@@ -38,13 +38,17 @@ impl Texture {
                 buffer_row_length: 0,
                 buffer_image_height: 0,
                 image_subresource: ImageSubresources {
-                    aspect: ImageAspect::Color,
+                    aspect: ImageAspect::COLOR,
                     mip_level: 0,
                     level_count: 1,
                     base_array_layer: 0,
                     layer_count: 1,
                 },
-                image_offset: Offset3D { x: 0, y: 0, z: 0 },
+                image_offset: Offset3D {
+                    x: 0,
+                    y: 0,
+                    z: 0,
+                },
                 image_extent: Extent3D {
                     width: texture_write_info.width,
                     height: texture_write_info.height,
@@ -56,10 +60,10 @@ impl Texture {
             image: self.image,
             old_layout: ImageLayout::TransferDst,
             new_layout: ImageLayout::ShaderReadOnly,
-            src_stage: PipelineStage::Transfer,
-            dst_stage: PipelineStage::None,
-            src_access: AccessType::TransferWrite,
-            dst_access: AccessType::None,
+            src_stage: PipelineStage::TRANSFER,
+            dst_stage: PipelineStage::NONE,
+            src_access: AccessType::TRANSFER_WRITE,
+            dst_access: AccessType::NONE,
             src_queue: texture_write_info.src_queue,
             dst_queue: texture_write_info.dst_queue,
             ..Default::default()

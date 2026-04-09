@@ -75,11 +75,7 @@ impl InnerDevice {
         };
 
         let unique_families: Vec<u32> = {
-            let mut v = vec![
-                physical_device.queue_families.graphics_family.unwrap(),
-                physical_device.queue_families.transfer_family.unwrap(),
-                physical_device.queue_families.compute_family.unwrap(),
-            ];
+            let mut v = vec![physical_device.queue_families.graphics_family.unwrap(), physical_device.queue_families.transfer_family.unwrap(), physical_device.queue_families.compute_family.unwrap()];
             v.sort();
             v.dedup();
             v
@@ -130,15 +126,7 @@ impl InnerDevice {
             mesh_shader_features = mesh_shader_features.mesh_shader(true).task_shader(true);
         }
 
-        let mut features2 = vk::PhysicalDeviceFeatures2::default()
-            .push_next(&mut indexing_features)
-            .push_next(&mut dynamic_rendering_features)
-            .push_next(&mut sync2)
-            .push_next(&mut timeline_sem)
-            .push_next(&mut buffer_device_address)
-            .push_next(&mut vk_features_11)
-            .push_next(&mut mesh_shader_features)
-            .features(features);
+        let mut features2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut indexing_features).push_next(&mut dynamic_rendering_features).push_next(&mut sync2).push_next(&mut timeline_sem).push_next(&mut buffer_device_address).push_next(&mut vk_features_11).push_next(&mut mesh_shader_features).features(features);
 
         if device_desc.ray_tracing {
             features2 = features2.push_next(&mut accel_struct_features).push_next(&mut rt_pipeline_features).push_next(&mut ray_query_features);
@@ -264,7 +252,10 @@ impl InnerDevice {
                 // Prefer larger max image dimension as tiebreaker
                 let score = score + props.properties.limits.max_image_dimension2_d as i32;
 
-                let candidate = PhysicalDevice { handle: device, queue_families: qf };
+                let candidate = PhysicalDevice {
+                    handle: device,
+                    queue_families: qf,
+                };
 
                 if let Some((best_score, _)) = &best_device {
                     if score > *best_score {
@@ -283,17 +274,9 @@ impl InnerDevice {
 // Buffer //
 impl InnerDevice {
     pub(crate) fn create_buffer(&self, buffer_desc: &BufferDescription) -> Buffer {
-        let indices = [
-            self.physical_device.queue_families.compute_family.unwrap(),
-            self.physical_device.queue_families.graphics_family.unwrap(),
-            self.physical_device.queue_families.transfer_family.unwrap(),
-        ];
+        let indices = [self.physical_device.queue_families.compute_family.unwrap(), self.physical_device.queue_families.graphics_family.unwrap(), self.physical_device.queue_families.transfer_family.unwrap()];
 
-        let buffer_create_info = vk::BufferCreateInfo::default()
-            .usage(buffer_desc.usage.to_vk_flag() | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS)
-            .size(buffer_desc.size)
-            .sharing_mode(vk::SharingMode::CONCURRENT)
-            .queue_family_indices(&indices);
+        let buffer_create_info = vk::BufferCreateInfo::default().usage(buffer_desc.usage.to_vk() | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS).size(buffer_desc.size).sharing_mode(vk::SharingMode::CONCURRENT).queue_family_indices(&indices);
 
         let buffer = unsafe { self.handle.create_buffer(&buffer_create_info, None).expect("Failed to create buffer ") };
         let memory_requirements = unsafe { self.handle.get_buffer_memory_requirements(buffer) };
@@ -349,7 +332,7 @@ impl InnerDevice {
 impl InnerDevice {
     pub(crate) fn create_image(&self, image_desc: &ImageDescription) -> Image {
         let image_create_info = vk::ImageCreateInfo::default()
-            .usage(image_desc.usage.to_vk_flag())
+            .usage(image_desc.usage.to_vk())
             .extent(image_desc.extent.to_vk())
             .format(image_desc.format.to_vk_format())
             .array_layers(image_desc.array_layers)
@@ -410,7 +393,10 @@ impl InnerDevice {
 
         let image_view = unsafe { self.handle.create_image_view(&image_view_create_info, None).expect("Failed to create Image view") };
 
-        return ImageView { handle: image_view, image: image_id.handle };
+        return ImageView {
+            handle: image_view,
+            image: image_id.handle,
+        };
     }
 
     pub(crate) fn destroy_image_view(&self, image_view_id: ImageView) {
@@ -442,7 +428,9 @@ impl InnerDevice {
 
         let sampler = unsafe { self.handle.create_sampler(&create_info, None).expect("Failed to create sampler") };
 
-        return Sampler { handle: sampler };
+        return Sampler {
+            handle: sampler,
+        };
     }
 
     pub(crate) fn destroy_sampler(&self, sampler_id: Sampler) {
@@ -537,17 +525,9 @@ impl InnerDevice {
 impl InnerDevice {
     // We need to take an array as an input
     pub(crate) fn submit(&self, submit_info: &QueueSubmitInfo) {
-        let signal_infos: Vec<vk::SemaphoreSubmitInfo> = submit_info
-            .signal_semaphores
-            .iter()
-            .map(|s| vk::SemaphoreSubmitInfo::default().semaphore(s.semaphore.handle()).stage_mask(s.pipeline_stage.to_vk()).value(s.value.unwrap_or(0)))
-            .collect();
+        let signal_infos: Vec<vk::SemaphoreSubmitInfo> = submit_info.signal_semaphores.iter().map(|s| vk::SemaphoreSubmitInfo::default().semaphore(s.semaphore.handle()).stage_mask(s.pipeline_stage.to_vk()).value(s.value.unwrap_or(0))).collect();
 
-        let wait_infos: Vec<vk::SemaphoreSubmitInfo> = submit_info
-            .wait_semaphores
-            .iter()
-            .map(|s| vk::SemaphoreSubmitInfo::default().semaphore(s.semaphore.handle()).stage_mask(s.pipeline_stage.to_vk()).value(s.value.unwrap_or(0)))
-            .collect();
+        let wait_infos: Vec<vk::SemaphoreSubmitInfo> = submit_info.wait_semaphores.iter().map(|s| vk::SemaphoreSubmitInfo::default().semaphore(s.semaphore.handle()).stage_mask(s.pipeline_stage.to_vk()).value(s.value.unwrap_or(0))).collect();
 
         let cmd_type = submit_info.command_buffers[0].queue_type;
 
@@ -561,11 +541,7 @@ impl InnerDevice {
             })
             .collect();
 
-        let submit = vk::SubmitInfo2::default()
-            .wait_semaphore_infos(wait_infos.as_slice())
-            .command_buffer_infos(cmd_infos.as_slice())
-            .signal_semaphore_infos(signal_infos.as_slice())
-            .flags(vk::SubmitFlags::empty());
+        let submit = vk::SubmitInfo2::default().wait_semaphore_infos(wait_infos.as_slice()).command_buffer_infos(cmd_infos.as_slice()).signal_semaphore_infos(signal_infos.as_slice()).flags(vk::SubmitFlags::empty());
 
         let fence_handle = match &submit_info.fence {
             Some(f) => f.handle,

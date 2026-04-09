@@ -5,7 +5,7 @@ use crate::*;
 
 use crate::{Buffer, ExecutableCommandBuffer, Fence, Image, ImageView, Semaphore};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QueueType {
     Graphics,
     Transfer,
@@ -115,18 +115,35 @@ pub enum ClearValue {
     ColorFloat([f32; 4]),
     ColorInt([i32; 4]),
     ColorUint([u32; 4]),
-    DepthStencil { depth: f32, stencil: u32 },
+    DepthStencil {
+        depth: f32,
+        stencil: u32,
+    },
 }
 
 impl ClearValue {
     #[inline]
     pub(crate) const fn to_vk(&self) -> vk::ClearValue {
         match self {
-            Self::ColorFloat(v) => vk::ClearValue { color: vk::ClearColorValue { float32: *v } },
-            Self::ColorInt(v) => vk::ClearValue { color: vk::ClearColorValue { int32: *v } },
-            Self::ColorUint(v) => vk::ClearValue { color: vk::ClearColorValue { uint32: *v } },
-            Self::DepthStencil { depth, stencil } => vk::ClearValue {
-                depth_stencil: vk::ClearDepthStencilValue { depth: *depth, stencil: *stencil },
+            Self::ColorFloat(v) => vk::ClearValue {
+                color: vk::ClearColorValue {
+                    float32: *v,
+                },
+            },
+            Self::ColorInt(v) => vk::ClearValue {
+                color: vk::ClearColorValue { int32: *v },
+            },
+            Self::ColorUint(v) => vk::ClearValue {
+                color: vk::ClearColorValue { uint32: *v },
+            },
+            Self::DepthStencil {
+                depth,
+                stencil,
+            } => vk::ClearValue {
+                depth_stencil: vk::ClearDepthStencilValue {
+                    depth: *depth,
+                    stencil: *stencil,
+                },
             },
         }
     }
@@ -143,7 +160,10 @@ impl ClearValue {
 
     /// Common helper for depth clear
     pub const fn depth_one() -> Self {
-        Self::DepthStencil { depth: 1.0, stencil: 0 }
+        Self::DepthStencil {
+            depth: 1.0,
+            stencil: 0,
+        }
     }
 }
 
@@ -174,23 +194,19 @@ impl Default for RenderingAttachment {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq)]
-pub enum RenderingFlags {
-    None,
-    ContentsSecondaryCommandBuffers,
-    Suspending,
-    Resuming,
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct RenderingFlags: u32 {
+        const NONE = 0;
+        const CONTENTS_SECONDARY_COMMAND_BUFFERS = vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS.as_raw();
+        const SUSPENDING = vk::RenderingFlags::SUSPENDING.as_raw();
+        const RESUMING = vk::RenderingFlags::RESUMING.as_raw();
+    }
 }
 
 impl RenderingFlags {
-    #[inline]
-    pub(crate) const fn to_vk(&self) -> vk::RenderingFlags {
-        match self {
-            Self::None => vk::RenderingFlags::empty(),
-            Self::ContentsSecondaryCommandBuffers => vk::RenderingFlags::CONTENTS_SECONDARY_COMMAND_BUFFERS,
-            Self::Suspending => vk::RenderingFlags::SUSPENDING,
-            Self::Resuming => vk::RenderingFlags::RESUMING,
-        }
+    pub const fn to_vk(self) -> vk::RenderingFlags {
+        vk::RenderingFlags::from_raw(self.bits())
     }
 }
 
@@ -209,9 +225,12 @@ impl<'a> Default for RenderingBeginInfo<'a> {
         Self {
             render_area: RenderArea {
                 offset: Offset2D { x: 0, y: 0 },
-                extent: Extent2D { width: 0, height: 0 },
+                extent: Extent2D {
+                    width: 0,
+                    height: 0,
+                },
             },
-            rendering_flags: RenderingFlags::None,
+            rendering_flags: RenderingFlags::NONE,
             view_mask: 0,
             layer_count: 0,
             color_attachments: &[],
@@ -366,106 +385,81 @@ pub struct BlitRegion {
 }
 
 // Memory barriers
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum PipelineStage {
-    None,
-    TopOfPipe,
-    BottomOfPipe,
-    DrawIndirect,
-    VertexInput,
-    VertexShader,
-    TessellationControlShader,
-    TessellationEvaluationShader,
-    GeometryShader,
-    FragmentShader,
-    EarlyFragmentTests,
-    LateFragmentTests,
-    ColorAttachmentOutput,
-    ComputeShader,
-    AllTransfer,
-    Transfer,
-    Copy,
-    Resolve,
-    Blit,
-    Clear,
-    RayTracingShader,
-    AccelerationStructureBuild,
-    AccelerationStructureCopy,
-    Host,
-    AllGraphics,
-    AllCommands,
-}
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct PipelineStage: u64 {
+        const NONE = 0;
 
-impl PipelineStage {
-    pub const fn to_vk(&self) -> vk::PipelineStageFlags2 {
-        match self {
-            PipelineStage::None => vk::PipelineStageFlags2::NONE,
-            PipelineStage::TopOfPipe => vk::PipelineStageFlags2::TOP_OF_PIPE,
-            PipelineStage::BottomOfPipe => vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
-            PipelineStage::DrawIndirect => vk::PipelineStageFlags2::DRAW_INDIRECT,
-            PipelineStage::VertexInput => vk::PipelineStageFlags2::VERTEX_INPUT,
-            PipelineStage::VertexShader => vk::PipelineStageFlags2::VERTEX_SHADER,
-            PipelineStage::TessellationControlShader => vk::PipelineStageFlags2::TESSELLATION_CONTROL_SHADER,
-            PipelineStage::TessellationEvaluationShader => vk::PipelineStageFlags2::TESSELLATION_EVALUATION_SHADER,
-            PipelineStage::GeometryShader => vk::PipelineStageFlags2::GEOMETRY_SHADER,
-            PipelineStage::FragmentShader => vk::PipelineStageFlags2::FRAGMENT_SHADER,
-            PipelineStage::EarlyFragmentTests => vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS,
-            PipelineStage::LateFragmentTests => vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
-            PipelineStage::ColorAttachmentOutput => vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
-            PipelineStage::ComputeShader => vk::PipelineStageFlags2::COMPUTE_SHADER,
+        const TOP_OF_PIPE = vk::PipelineStageFlags2::TOP_OF_PIPE.as_raw();
+        const BOTTOM_OF_PIPE = vk::PipelineStageFlags2::BOTTOM_OF_PIPE.as_raw();
+        const DRAW_INDIRECT = vk::PipelineStageFlags2::DRAW_INDIRECT.as_raw();
+        const VERTEX_INPUT = vk::PipelineStageFlags2::VERTEX_INPUT.as_raw();
+        const VERTEX_SHADER = vk::PipelineStageFlags2::VERTEX_SHADER.as_raw();
+        const TESSELLATION_CONTROL_SHADER = vk::PipelineStageFlags2::TESSELLATION_CONTROL_SHADER.as_raw();
+        const TESSELLATION_EVALUATION_SHADER = vk::PipelineStageFlags2::TESSELLATION_EVALUATION_SHADER.as_raw();
+        const GEOMETRY_SHADER = vk::PipelineStageFlags2::GEOMETRY_SHADER.as_raw();
+        const FRAGMENT_SHADER = vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw();
+        const EARLY_FRAGMENT_TESTS = vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS.as_raw();
+        const LATE_FRAGMENT_TESTS = vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS.as_raw();
+        const COLOR_ATTACHMENT_OUTPUT = vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT.as_raw();
+        const COMPUTE_SHADER = vk::PipelineStageFlags2::COMPUTE_SHADER.as_raw();
 
-            PipelineStage::AllTransfer => vk::PipelineStageFlags2::ALL_TRANSFER,
-            PipelineStage::Transfer => vk::PipelineStageFlags2::TRANSFER,
-            PipelineStage::Copy => vk::PipelineStageFlags2::COPY,
-            PipelineStage::Resolve => vk::PipelineStageFlags2::RESOLVE,
-            PipelineStage::Blit => vk::PipelineStageFlags2::BLIT,
-            PipelineStage::Clear => vk::PipelineStageFlags2::CLEAR,
+        const ALL_TRANSFER = vk::PipelineStageFlags2::ALL_TRANSFER.as_raw();
+        const TRANSFER = vk::PipelineStageFlags2::TRANSFER.as_raw();
+        const COPY = vk::PipelineStageFlags2::COPY.as_raw();
+        const RESOLVE = vk::PipelineStageFlags2::RESOLVE.as_raw();
+        const BLIT = vk::PipelineStageFlags2::BLIT.as_raw();
+        const CLEAR = vk::PipelineStageFlags2::CLEAR.as_raw();
 
-            PipelineStage::RayTracingShader => vk::PipelineStageFlags2::RAY_TRACING_SHADER_KHR,
-            PipelineStage::AccelerationStructureBuild => vk::PipelineStageFlags2::ACCELERATION_STRUCTURE_BUILD_KHR,
-            PipelineStage::AccelerationStructureCopy => vk::PipelineStageFlags2::ACCELERATION_STRUCTURE_COPY_KHR,
+        const RAY_TRACING_SHADER = vk::PipelineStageFlags2::RAY_TRACING_SHADER_KHR.as_raw();
+        const ACCELERATION_STRUCTURE_BUILD = vk::PipelineStageFlags2::ACCELERATION_STRUCTURE_BUILD_KHR.as_raw();
+        const ACCELERATION_STRUCTURE_COPY = vk::PipelineStageFlags2::ACCELERATION_STRUCTURE_COPY_KHR.as_raw();
 
-            PipelineStage::Host => vk::PipelineStageFlags2::HOST,
-            PipelineStage::AllGraphics => vk::PipelineStageFlags2::ALL_GRAPHICS,
-            PipelineStage::AllCommands => vk::PipelineStageFlags2::ALL_COMMANDS,
-        }
+        const HOST = vk::PipelineStageFlags2::HOST.as_raw();
+        const ALL_GRAPHICS = vk::PipelineStageFlags2::ALL_GRAPHICS.as_raw();
+        const ALL_COMMANDS = vk::PipelineStageFlags2::ALL_COMMANDS.as_raw();
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum AccessType {
-    None,
-    Indirect,
-    IndexRead,
-    VertexRead,
-    UniformRead,
-    ShaderRead,
-    ShaderWrite,
-    ColorAttachmentRead,
-    ColorAttachmentWrite,
-    DepthStencilRead,
-    DepthStencilWrite,
-    TransferRead,
-    TransferWrite,
+impl PipelineStage {
+    #[inline]
+    pub const fn to_vk(self) -> vk::PipelineStageFlags2 {
+        vk::PipelineStageFlags2::from_raw(self.bits())
+    }
+}
+
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct AccessType: u64 {
+        const NONE = 0;
+
+        const INDIRECT = vk::AccessFlags2::INDIRECT_COMMAND_READ.as_raw();
+        const INDEX_READ = vk::AccessFlags2::INDEX_READ.as_raw();
+        const VERTEX_READ = vk::AccessFlags2::VERTEX_ATTRIBUTE_READ.as_raw();
+        const UNIFORM_READ = vk::AccessFlags2::UNIFORM_READ.as_raw();
+        const SHADER_READ = vk::AccessFlags2::SHADER_READ.as_raw();
+        const SHADER_WRITE = vk::AccessFlags2::SHADER_WRITE.as_raw();
+        const COLOR_ATTACHMENT_READ = vk::AccessFlags2::COLOR_ATTACHMENT_READ.as_raw();
+        const COLOR_ATTACHMENT_WRITE = vk::AccessFlags2::COLOR_ATTACHMENT_WRITE.as_raw();
+        const DEPTH_STENCIL_READ = vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ.as_raw();
+        const DEPTH_STENCIL_WRITE = vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE.as_raw();
+        const TRANSFER_READ = vk::AccessFlags2::TRANSFER_READ.as_raw();
+        const TRANSFER_WRITE = vk::AccessFlags2::TRANSFER_WRITE.as_raw();
+    }
 }
 
 impl AccessType {
-    pub(crate) const fn to_vk(&self) -> vk::AccessFlags2 {
-        match self {
-            AccessType::None => vk::AccessFlags2::empty(),
-            AccessType::Indirect => vk::AccessFlags2::INDIRECT_COMMAND_READ,
-            AccessType::IndexRead => vk::AccessFlags2::INDEX_READ,
-            AccessType::VertexRead => vk::AccessFlags2::VERTEX_ATTRIBUTE_READ,
-            AccessType::UniformRead => vk::AccessFlags2::UNIFORM_READ,
-            AccessType::ShaderRead => vk::AccessFlags2::SHADER_READ,
-            AccessType::ShaderWrite => vk::AccessFlags2::SHADER_WRITE,
-            AccessType::ColorAttachmentRead => vk::AccessFlags2::COLOR_ATTACHMENT_READ,
-            AccessType::ColorAttachmentWrite => vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
-            AccessType::DepthStencilRead => vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ,
-            AccessType::DepthStencilWrite => vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
-            AccessType::TransferRead => vk::AccessFlags2::TRANSFER_READ,
-            AccessType::TransferWrite => vk::AccessFlags2::TRANSFER_WRITE,
-        }
+    #[inline]
+    pub const fn to_vk(self) -> vk::AccessFlags2 {
+        vk::AccessFlags2::from_raw(self.bits())
+    }
+
+    pub fn is_read(self) -> bool {
+        self.intersects(Self::INDIRECT | Self::INDEX_READ | Self::VERTEX_READ | Self::UNIFORM_READ | Self::SHADER_READ | Self::COLOR_ATTACHMENT_READ | Self::DEPTH_STENCIL_READ | Self::TRANSFER_READ)
+    }
+
+    pub fn is_write(self) -> bool {
+        self.intersects(Self::SHADER_WRITE | Self::COLOR_ATTACHMENT_WRITE | Self::DEPTH_STENCIL_WRITE | Self::TRANSFER_WRITE)
     }
 }
 
@@ -480,10 +474,10 @@ pub struct MemoryBarrier {
 impl Default for MemoryBarrier {
     fn default() -> Self {
         return MemoryBarrier {
-            src_stage: PipelineStage::TopOfPipe,
-            dst_stage: PipelineStage::BottomOfPipe,
-            src_access: AccessType::ColorAttachmentRead,
-            dst_access: AccessType::ColorAttachmentRead,
+            src_stage: PipelineStage::NONE,
+            dst_stage: PipelineStage::NONE,
+            src_access: AccessType::NONE,
+            dst_access: AccessType::NONE,
         };
     }
 }
@@ -508,10 +502,10 @@ impl Default for ImageBarrier {
             image: Image::null(),
             old_layout: ImageLayout::Undefined,
             new_layout: ImageLayout::Undefined,
-            src_stage: PipelineStage::TopOfPipe,
-            dst_stage: PipelineStage::BottomOfPipe,
-            src_access: AccessType::ColorAttachmentRead,
-            dst_access: AccessType::ColorAttachmentRead,
+            src_stage: PipelineStage::NONE,
+            dst_stage: PipelineStage::NONE,
+            src_access: AccessType::NONE,
+            dst_access: AccessType::NONE,
             src_queue: QueueType::None,
             dst_queue: QueueType::None,
             subresources: ImageSubresources::default(),
@@ -536,10 +530,10 @@ impl Default for BufferBarrier {
     fn default() -> Self {
         return BufferBarrier {
             buffer: Buffer::null(),
-            src_stage: PipelineStage::TopOfPipe,
-            dst_stage: PipelineStage::BottomOfPipe,
-            src_access: AccessType::ColorAttachmentRead,
-            dst_access: AccessType::ColorAttachmentRead,
+            src_stage: PipelineStage::NONE,
+            dst_stage: PipelineStage::NONE,
+            src_access: AccessType::NONE,
+            dst_access: AccessType::NONE,
             src_queue: QueueType::None,
             dst_queue: QueueType::None,
             offset: 0,
