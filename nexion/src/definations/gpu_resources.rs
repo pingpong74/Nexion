@@ -1,5 +1,4 @@
 use ash::vk;
-use std::ops::BitOr;
 
 use crate::Extent3D;
 
@@ -38,62 +37,26 @@ impl MemoryType {
     }
 }
 
-/// A wrapper struct for Vulkan's buffer usage flags (`vk::BufferUsageFlags`).
-///
-/// Can be combined using Bitwise Or (|)
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
-pub struct BufferUsage {
-    pub(crate) flags: vk::BufferUsageFlags,
+bitflags::bitflags! {
+    /// A wrapper struct for Vulkan's buffer usage flags (`vk::BufferUsageFlags`).
+    ///
+    /// Can be combined using Bitwise Or (|)
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct BufferUsage: u32 {
+        const STORAGE = vk::BufferUsageFlags::STORAGE_BUFFER.as_raw();
+        const VERTEX = vk::BufferUsageFlags::VERTEX_BUFFER.as_raw();
+        const INDEX = vk::BufferUsageFlags::INDEX_BUFFER.as_raw();
+        const UNIFORM = vk::BufferUsageFlags::UNIFORM_BUFFER.as_raw();
+        const INDIRECT = vk::BufferUsageFlags::INDIRECT_BUFFER.as_raw();
+        const TRANSFER_SRC = vk::BufferUsageFlags::TRANSFER_SRC.as_raw();
+        const TRANSFER_DST = vk::BufferUsageFlags::TRANSFER_DST.as_raw();
+    }
 }
 
 impl BufferUsage {
-    /// Specifies that the buffer is used as a **storage buffer** in shaders.
-    pub const STORAGE: Self = Self { flags: vk::BufferUsageFlags::STORAGE_BUFFER };
-
-    /// Specifies that the buffer is used as a **vertex buffer** for drawing commands.
-    pub const VERTEX: Self = Self { flags: vk::BufferUsageFlags::VERTEX_BUFFER };
-
-    /// Specifies that the buffer is used as an **index buffer** for indexed drawing commands.
-    pub const INDEX: Self = Self { flags: vk::BufferUsageFlags::INDEX_BUFFER };
-
-    /// Specifies that the buffer is used as a **uniform buffer** in shaders.
-    pub const UNIFORM: Self = Self { flags: vk::BufferUsageFlags::UNIFORM_BUFFER };
-
-    /// Specifies that the buffer contains **indirect dispatch or drawing parameters**.
-    pub const INDIRECT: Self = Self { flags: vk::BufferUsageFlags::INDIRECT_BUFFER };
-
-    /// Specifies that the buffer can be used as the **source** in a transfer operation
-    pub const TRANSFER_SRC: Self = Self { flags: vk::BufferUsageFlags::TRANSFER_SRC };
-
-    /// Specifies that the buffer can be used as the **destination** in a transfer operation
-    pub const TRANSFER_DST: Self = Self { flags: vk::BufferUsageFlags::TRANSFER_DST };
-
-    // --- Implementation Methods ---
-
-    /// Converts the custom usage struct into the raw Vulkan buffer usage flags.
-    pub(crate) fn to_vk_flag(&self) -> vk::BufferUsageFlags {
-        self.flags
-    }
-}
-
-impl BitOr for BufferUsage {
-    type Output = Self;
-    fn bitor(self, other: Self) -> Self::Output {
-        Self { flags: self.flags | other.flags }
-    }
-}
-
-impl BitOr<BufferUsage> for &BufferUsage {
-    type Output = BufferUsage;
-    fn bitor(self, other: BufferUsage) -> Self::Output {
-        BufferUsage { flags: self.flags | other.flags }
-    }
-}
-
-impl BitOr<&BufferUsage> for BufferUsage {
-    type Output = BufferUsage;
-    fn bitor(self, other: &BufferUsage) -> Self::Output {
-        BufferUsage { flags: self.flags | other.flags }
+    #[inline]
+    pub const fn to_vk(self) -> vk::BufferUsageFlags {
+        vk::BufferUsageFlags::from_raw(self.bits())
     }
 }
 
@@ -134,64 +97,22 @@ impl ImageType {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
-pub struct ImageUsage {
-    pub(crate) flags: vk::ImageUsageFlags,
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct ImageUsage: u32 {
+        const TRANSFER_SRC = vk::ImageUsageFlags::TRANSFER_SRC.as_raw();
+        const TRANSFER_DST = vk::ImageUsageFlags::TRANSFER_DST.as_raw();
+        const SAMPLED = vk::ImageUsageFlags::SAMPLED.as_raw();
+        const STORAGE = vk::ImageUsageFlags::STORAGE.as_raw();
+        const COLOR_ATTACHMENT = vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw();
+        const DEPTH_STENCIL_ATTACHMENT = vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT.as_raw();
+    }
 }
 
 impl ImageUsage {
-    pub const TRANSFER_SRC: Self = Self { flags: vk::ImageUsageFlags::TRANSFER_SRC };
-    pub const TRANSFER_DST: Self = Self { flags: vk::ImageUsageFlags::TRANSFER_DST };
-    pub const SAMPLED: Self = Self { flags: vk::ImageUsageFlags::SAMPLED };
-    pub const STORAGE: Self = Self { flags: vk::ImageUsageFlags::STORAGE };
-    pub const COLOR_ATTACHMENT: Self = Self { flags: vk::ImageUsageFlags::COLOR_ATTACHMENT };
-    pub const DEPTH_STENCIL_ATTACHMENT: Self = Self {
-        flags: vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
-    };
-
-    /// Converts to raw Vulkan flags
-    pub(crate) fn to_vk_flag(&self) -> vk::ImageUsageFlags {
-        self.flags
-    }
-
-    pub const fn const_or(self, other: Self) -> ImageUsage {
-        Self {
-            flags: vk::ImageUsageFlags::from_raw(self.flags.as_raw() | other.flags.as_raw()),
-        }
-    }
-}
-
-impl BitOr for ImageUsage {
-    type Output = Self;
-
-    fn bitor(self, other: Self) -> Self::Output {
-        Self {
-            flags: vk::ImageUsageFlags::from_raw(self.flags.as_raw() | other.flags.as_raw()),
-        }
-    }
-}
-
-impl BitOr<&ImageUsage> for ImageUsage {
-    type Output = Self;
-
-    fn bitor(self, other: &ImageUsage) -> Self::Output {
-        Self { flags: self.flags | other.flags }
-    }
-}
-
-impl BitOr<ImageUsage> for &ImageUsage {
-    type Output = ImageUsage;
-
-    fn bitor(self, other: ImageUsage) -> Self::Output {
-        ImageUsage { flags: self.flags | other.flags }
-    }
-}
-
-impl BitOr<&ImageUsage> for &ImageUsage {
-    type Output = ImageUsage;
-
-    fn bitor(self, other: &ImageUsage) -> Self::Output {
-        ImageUsage { flags: self.flags | other.flags }
+    #[inline]
+    pub const fn to_vk(self) -> vk::ImageUsageFlags {
+        vk::ImageUsageFlags::from_raw(self.bits())
     }
 }
 
@@ -327,7 +248,11 @@ impl Default for ImageDescription {
             usage: ImageUsage::SAMPLED,
             format: Format::Rgba16Float,
             image_type: ImageType::Type2D,
-            extent: Extent3D { width: 1, height: 1, depth: 1 },
+            extent: Extent3D {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
             memory_type: MemoryType::Auto,
             mip_levels: 1,
             array_layers: 1,
@@ -349,7 +274,7 @@ pub struct ImageSubresources {
 impl ImageSubresources {
     pub(crate) const fn to_vk_subresource_layers(&self) -> vk::ImageSubresourceLayers {
         return vk::ImageSubresourceLayers {
-            aspect_mask: self.aspect.to_vk_aspect(),
+            aspect_mask: self.aspect.to_vk(),
             mip_level: self.mip_level,
             base_array_layer: self.base_array_layer,
             layer_count: self.layer_count,
@@ -358,7 +283,7 @@ impl ImageSubresources {
 
     pub(crate) const fn to_vk_subresource_range(&self) -> vk::ImageSubresourceRange {
         return vk::ImageSubresourceRange {
-            aspect_mask: self.aspect.to_vk_aspect(),
+            aspect_mask: self.aspect.to_vk(),
             base_mip_level: self.mip_level,
             level_count: self.level_count,
             base_array_layer: self.base_array_layer,
@@ -370,7 +295,7 @@ impl ImageSubresources {
 impl Default for ImageSubresources {
     fn default() -> Self {
         return ImageSubresources {
-            aspect: ImageAspect::Color,
+            aspect: ImageAspect::COLOR,
             mip_level: 0,
             level_count: 1,
             base_array_layer: 0,
@@ -405,22 +330,19 @@ impl ImageViewType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ImageAspect {
-    Color,
-    Depth,
-    Stencil,
-    DepthStencil,
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct ImageAspect: u32 {
+        const COLOR = vk::ImageAspectFlags::COLOR.as_raw();
+        const DEPTH = vk::ImageAspectFlags::DEPTH.as_raw();
+        const STENCIL = vk::ImageAspectFlags::STENCIL.as_raw();
+    }
 }
 
 impl ImageAspect {
-    pub(crate) const fn to_vk_aspect(&self) -> vk::ImageAspectFlags {
-        match self {
-            Self::Color => vk::ImageAspectFlags::COLOR,
-            Self::Depth => vk::ImageAspectFlags::DEPTH,
-            Self::Stencil => vk::ImageAspectFlags::STENCIL,
-            Self::DepthStencil => vk::ImageAspectFlags::from_raw(vk::ImageAspectFlags::DEPTH.as_raw() | vk::ImageAspectFlags::STENCIL.as_raw()),
-        }
+    #[inline]
+    pub const fn to_vk(self) -> vk::ImageAspectFlags {
+        vk::ImageAspectFlags::from_raw(self.bits())
     }
 }
 

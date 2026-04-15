@@ -1,7 +1,6 @@
 use crate::*;
 use crate::{BufferId, ImageViewId, SamplerId};
 use ash::vk;
-use std::{ops::BitOr, u64};
 
 ////Descriptors////
 
@@ -51,7 +50,10 @@ pub struct SamplerWriteInfo {
 
 impl Default for SamplerWriteInfo {
     fn default() -> Self {
-        return SamplerWriteInfo { sampler: SamplerId::null(), index: 0 };
+        return SamplerWriteInfo {
+            sampler: SamplerId::null(),
+            index: 0,
+        };
     }
 }
 
@@ -119,7 +121,10 @@ pub struct VertexInputDescription {
 
 impl Default for VertexInputDescription {
     fn default() -> Self {
-        return Self { bindings: Vec::new(), attributes: Vec::new() };
+        return Self {
+            bindings: Vec::new(),
+            attributes: Vec::new(),
+        };
     }
 }
 
@@ -239,37 +244,24 @@ impl<'a> Default for PipelineOutputs<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct ShaderStages(pub(crate) vk::ShaderStageFlags);
-
-impl ShaderStages {
-    pub const VERTEX: Self = Self(vk::ShaderStageFlags::VERTEX);
-    pub const TESSELLATION_CONTROL: Self = Self(vk::ShaderStageFlags::TESSELLATION_CONTROL);
-    pub const TESSELLATION_EVALUATION: Self = Self(vk::ShaderStageFlags::TESSELLATION_EVALUATION);
-    pub const GEOMETRY: Self = Self(vk::ShaderStageFlags::GEOMETRY);
-    pub const FRAGMENT: Self = Self(vk::ShaderStageFlags::FRAGMENT);
-    pub const COMPUTE: Self = Self(vk::ShaderStageFlags::COMPUTE);
-    pub const ALL_GRAPHICS: Self = Self(vk::ShaderStageFlags::ALL_GRAPHICS);
-    pub const EMPTY: Self = Self(vk::ShaderStageFlags::empty());
-    pub const ALL: Self = Self(vk::ShaderStageFlags::ALL);
-
-    pub fn to_vk(self) -> vk::ShaderStageFlags {
-        self.0
-    }
-
-    pub const fn const_or(self, other: Self) -> Self {
-        return Self(vk::ShaderStageFlags::from_raw(self.0.as_raw() | other.0.as_raw()));
-    }
-
-    pub const fn const_and(self, other: Self) -> Self {
-        return Self(vk::ShaderStageFlags::from_raw(self.0.as_raw() & other.0.as_raw()));
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct ShaderStages: u32 {
+        const VERTEX = vk::ShaderStageFlags::VERTEX.as_raw();
+        const TESSELLATION_CONTROL = vk::ShaderStageFlags::TESSELLATION_CONTROL.as_raw();
+        const TESSELLATION_EVALUATION = vk::ShaderStageFlags::TESSELLATION_EVALUATION.as_raw();
+        const GEOMETRY = vk::ShaderStageFlags::GEOMETRY.as_raw();
+        const FRAGMENT = vk::ShaderStageFlags::FRAGMENT.as_raw();
+        const COMPUTE = vk::ShaderStageFlags::COMPUTE.as_raw();
+        const ALL_GRAPHICS = vk::ShaderStageFlags::ALL_GRAPHICS.as_raw();
+        const EMPTY = vk::ShaderStageFlags::empty().as_raw();
+        const ALL = vk::ShaderStageFlags::ALL.as_raw();
     }
 }
 
-impl BitOr for ShaderStages {
-    type Output = Self;
-    fn bitor(self, rhs: Self) -> Self {
-        Self(self.0 | rhs.0)
+impl ShaderStages {
+    pub fn to_vk(&self) -> vk::ShaderStageFlags {
+        return vk::ShaderStageFlags::from_raw(self.bits());
     }
 }
 
@@ -309,8 +301,15 @@ impl Default for PushConstantsDescription {
 
 #[derive(Clone)]
 pub enum GeometryStage<'a> {
-    Classic { vertex_input: VertexInputDescription, topology: InputTopology, vertex_shader: &'a str },
-    Mesh { task_shader: Option<&'a str>, mesh_shader: &'a str },
+    Classic {
+        vertex_input: VertexInputDescription,
+        topology: InputTopology,
+        vertex_shader: &'a str,
+    },
+    Mesh {
+        task_shader: Option<&'a str>,
+        mesh_shader: &'a str,
+    },
 }
 
 #[derive(Clone)]
