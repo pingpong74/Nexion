@@ -261,7 +261,7 @@ impl Default for ImageDescription {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageSubresources {
     pub aspect: ImageAspect,
     pub mip_level: u32,
@@ -304,8 +304,8 @@ impl Default for ImageSubresources {
     }
 }
 
-//// Image View Description ////
-#[derive(Clone, Copy)]
+// Image View Description
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImageViewType {
     Type1D,
     Type2D,
@@ -346,6 +346,7 @@ impl ImageAspect {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageViewDescription {
     pub view_type: ImageViewType,
     pub subresources: ImageSubresources,

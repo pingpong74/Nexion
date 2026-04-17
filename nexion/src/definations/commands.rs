@@ -563,9 +563,13 @@ pub struct SemaphoreInfo {
     pub value: Option<u64>,
 }
 
-pub struct QueueSubmitInfo<'a> {
-    pub fence: Option<Fence>,
+pub struct SubmitInfo<'a> {
     pub command_buffers: &'a [ExecutableCommandBuffer],
     pub wait_semaphores: &'a [SemaphoreInfo],
     pub signal_semaphores: &'a [SemaphoreInfo],
+}
+
+pub struct QueueSubmitInfo<'a> {
+    pub fence: Option<Fence>,
+    pub submits: &'a [SubmitInfo<'a>],
 }

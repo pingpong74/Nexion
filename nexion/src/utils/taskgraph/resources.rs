@@ -1,29 +1,11 @@
 use std::collections::HashMap;
 
 use super::{TaskGraphBufferId, TaskGraphImageId};
-use crate::{AccessType, Buffer, BufferDescription, Image, ImageDescription, ImageLayout, ImageUsage, ImageView, ImageViewDescription, PipelineStage};
-
-#[derive(Clone, Copy)]
-pub(crate) struct ExternalSyncState {
-    pub(crate) stage: PipelineStage,
-    pub(crate) access: AccessType,
-    pub(crate) layout: ImageLayout, // only meaningful for images
-}
-
-impl ExternalSyncState {
-    pub(crate) fn uninitialised() -> Self {
-        Self {
-            stage: PipelineStage::TOP_OF_PIPE,
-            access: AccessType::NONE,
-            layout: ImageLayout::Undefined,
-        }
-    }
-}
+use crate::*;
 
 pub(crate) struct InnerTaskGraphImage {
-    pub(crate) image: Image,
+    pub(crate) image: ImageId,
     pub(crate) transient_desc: Option<ImageDescription>,
-    pub(crate) sync_state: ExternalSyncState,
     pub(crate) usage_flags: ImageUsage,
 }
 
@@ -34,9 +16,8 @@ impl InnerTaskGraphImage {
 }
 
 pub(crate) struct InnerTaskGraphBuffer {
-    pub(crate) buffer: Buffer,
+    pub(crate) buffer: BufferId,
     pub(crate) transient_desc: Option<BufferDescription>,
-    pub(crate) sync_state: ExternalSyncState,
 }
 
 impl InnerTaskGraphBuffer {
@@ -58,12 +39,11 @@ impl TaskGraphResourcePool {
         };
     }
 
-    pub(crate) fn add_external_image(&mut self, image: Image) -> TaskGraphImageId {
+    pub(crate) fn add_external_image(&mut self, image: ImageId) -> TaskGraphImageId {
         let index = self.images.len() as u32;
         self.images.push(InnerTaskGraphImage {
             image,
             transient_desc: None,
-            sync_state: ExternalSyncState::uninitialised(),
             usage_flags: ImageUsage::empty(),
         });
         TaskGraphImageId { index }
@@ -72,20 +52,18 @@ impl TaskGraphResourcePool {
     pub(crate) fn add_transient_image(&mut self, desc: ImageDescription) -> TaskGraphImageId {
         let index = self.images.len() as u32;
         self.images.push(InnerTaskGraphImage {
-            image: Image::null(),
+            image: ImageId::null(),
             transient_desc: Some(desc),
-            sync_state: ExternalSyncState::uninitialised(),
             usage_flags: ImageUsage::empty(),
         });
         TaskGraphImageId { index }
     }
 
-    pub(crate) fn add_external_buffer(&mut self, buffer: Buffer) -> TaskGraphBufferId {
+    pub(crate) fn add_external_buffer(&mut self, buffer: BufferId) -> TaskGraphBufferId {
         let index = self.buffers.len() as u32;
         self.buffers.push(InnerTaskGraphBuffer {
             buffer,
             transient_desc: None,
-            sync_state: ExternalSyncState::uninitialised(),
         });
         TaskGraphBufferId { index }
     }
@@ -93,9 +71,8 @@ impl TaskGraphResourcePool {
     pub(crate) fn add_transient_buffer(&mut self, desc: BufferDescription) -> TaskGraphBufferId {
         let index = self.buffers.len() as u32;
         self.buffers.push(InnerTaskGraphBuffer {
-            buffer: Buffer::null(),
+            buffer: BufferId::null(),
             transient_desc: Some(desc),
-            sync_state: ExternalSyncState::uninitialised(),
         });
         TaskGraphBufferId { index }
     }
@@ -118,7 +95,7 @@ impl TaskGraphResourcePool {
 }
 
 pub(crate) struct ImageViewPool {
-    views: HashMap<(Image, ImageViewDescription), ImageView>,
+    views: HashMap<(ImageId, ImageViewDescription), ImageViewId>,
 }
 
 impl ImageViewPool {
@@ -128,11 +105,11 @@ impl ImageViewPool {
         };
     }
 
-    pub(crate) fn add(&mut self, image: Image, view_desc: ImageViewDescription, view: ImageView) {
+    pub(crate) fn add(&mut self, image: ImageId, view_desc: ImageViewDescription, view: ImageViewId) {
         self.views.insert((image, view_desc), view);
     }
 
-    pub(crate) fn get(&self, image: Image, view_desc: ImageViewDescription) -> ImageView {
+    pub(crate) fn get(&self, image: ImageId, view_desc: ImageViewDescription) -> ImageViewId {
         *self.views.get(&(image, view_desc)).unwrap()
     }
 }

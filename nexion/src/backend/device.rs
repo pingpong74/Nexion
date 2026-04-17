@@ -40,9 +40,7 @@ pub(crate) struct InnerDevice {
     pub(crate) sampler_pool: UnsafeCell<ResourcePool<SamplerSlot>>,
 
     //Queues
-    pub(crate) graphics_queue: vk::Queue,
-    pub(crate) transfer_queue: vk::Queue,
-    pub(crate) compute_queue: vk::Queue,
+    pub(crate) queues: [vk::Queue; 3],
 }
 
 impl InnerDevice {
@@ -206,9 +204,7 @@ impl InnerDevice {
             sampler_pool: UnsafeCell::new(ResourcePool::new()),
 
             //Queues
-            graphics_queue: graphics_queue,
-            transfer_queue: transfer_queue,
-            compute_queue: compute_queue,
+            queues: [graphics_queue, transfer_queue, compute_queue],
         };
     }
 
@@ -595,40 +591,55 @@ impl InnerDevice {
 
 //// Queue submission ////
 impl InnerDevice {
-    // We need to take an array as an input
-    pub(crate) fn submit(&self, submit_info: &QueueSubmitInfo) {
-        let signal_infos: Vec<vk::SemaphoreSubmitInfo> = submit_info.signal_semaphores.iter().map(|s| vk::SemaphoreSubmitInfo::default().semaphore(s.semaphore.handle()).stage_mask(s.pipeline_stage.to_vk()).value(s.value.unwrap_or(0))).collect();
+    // How do i get rid of unessacary allocations
+    pub(crate) fn submit(&self, submit: &QueueSubmitInfo) {
+        let submits = submit.submits;
 
-        let wait_infos: Vec<vk::SemaphoreSubmitInfo> = submit_info.wait_semaphores.iter().map(|s| vk::SemaphoreSubmitInfo::default().semaphore(s.semaphore.handle()).stage_mask(s.pipeline_stage.to_vk()).value(s.value.unwrap_or(0))).collect();
+        if submits.is_empty() {
+            return;
+        }
 
-        let cmd_type = submit_info.command_buffers[0].queue_type;
+        let mut signal_infos_storage = Vec::with_capacity(submits.len());
+        let mut wait_infos_storage = Vec::with_capacity(submits.len());
+        let mut cmd_infos_storage = Vec::with_capacity(submits.len());
 
-        let cmd_infos: Vec<vk::CommandBufferSubmitInfo> = submit_info
-            .command_buffers
-            .iter()
-            .map(|cb| {
-                assert!(cb.queue_type == cmd_type);
+        // --- Phase 1: build all storage ---
+        for s in submits {
+            signal_infos_storage.push(s.signal_semaphores.iter().map(|sem| vk::SemaphoreSubmitInfo::default().semaphore(sem.semaphore.handle()).stage_mask(sem.pipeline_stage.to_vk()).value(sem.value.unwrap_or(0))).collect::<Vec<_>>());
 
-                vk::CommandBufferSubmitInfo::default().command_buffer(cb.handle).device_mask(0)
-            })
-            .collect();
+            wait_infos_storage.push(s.wait_semaphores.iter().map(|sem| vk::SemaphoreSubmitInfo::default().semaphore(sem.semaphore.handle()).stage_mask(sem.pipeline_stage.to_vk()).value(sem.value.unwrap_or(0))).collect::<Vec<_>>());
 
-        let submit = vk::SubmitInfo2::default().wait_semaphore_infos(wait_infos.as_slice()).command_buffer_infos(cmd_infos.as_slice()).signal_semaphore_infos(signal_infos.as_slice()).flags(vk::SubmitFlags::empty());
+            let cmd_type = s.command_buffers[0].queue_type;
 
-        let fence_handle = match &submit_info.fence {
-            Some(f) => f.handle,
-            None => vk::Fence::null(),
+            cmd_infos_storage.push(
+                s.command_buffers
+                    .iter()
+                    .map(|cb| {
+                        assert!(cb.queue_type == cmd_type);
+
+                        vk::CommandBufferSubmitInfo::default().command_buffer(cb.handle).device_mask(0)
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+
+        // --- Phase 2: build SubmitInfo2 ---
+        let vk_submits: Vec<_> = (0..submits.len()).map(|i| vk::SubmitInfo2::default().wait_semaphore_infos(&wait_infos_storage[i]).command_buffer_infos(&cmd_infos_storage[i]).signal_semaphore_infos(&signal_infos_storage[i]).flags(vk::SubmitFlags::empty())).collect();
+
+        // --- queue ---
+        let queue = {
+            let cmd_type = submits[0].command_buffers[0].queue_type;
+
+            debug_assert!(submits.iter().all(|s| { s.command_buffers.iter().all(|cb| cb.queue_type == cmd_type) }));
+
+            self.queues[cmd_type as usize]
         };
 
-        let queue = match cmd_type {
-            QueueType::Graphics => self.graphics_queue,
-            QueueType::Compute => self.compute_queue,
-            QueueType::Transfer => self.transfer_queue,
-            _ => panic!("WHY ARE U PASSING NONE QUEUE"),
-        };
+        // --- fence ---
+        let fence = submit.fence.as_ref().map(|f| f.handle).unwrap_or(vk::Fence::null());
 
         unsafe {
-            self.handle.queue_submit2(queue, &[submit], fence_handle).expect("Queue submit failed");
+            self.handle.queue_submit2(queue, &vk_submits, fence).expect("Queue submit failed");
         }
     }
 
@@ -639,15 +650,8 @@ impl InnerDevice {
     }
 
     pub(crate) fn wait_queue(&self, queue_type: QueueType) {
-        let queue = match queue_type {
-            QueueType::Graphics => self.graphics_queue,
-            QueueType::Compute => self.compute_queue,
-            QueueType::Transfer => self.transfer_queue,
-            _ => panic!("WHY ARE U PASSING NONE QUEUE"),
-        };
-
         unsafe {
-            self.handle.queue_wait_idle(queue).expect("Failed to wait for queue");
+            self.handle.queue_wait_idle(self.queues[queue_type as usize]).expect("Failed to wait for queue");
         }
     }
 }

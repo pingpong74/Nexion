@@ -96,7 +96,10 @@ impl Device {
             index: index,
         });
 
-        return Texture { image: img, image_view: img_view };
+        return Texture {
+            image: img,
+            image_view: img_view,
+        };
     }
 
     pub fn destory_texture(&self, texture: Texture) {
@@ -142,9 +145,11 @@ impl Device {
 
         self.inner_device.submit(&QueueSubmitInfo {
             fence: None,
-            command_buffers: &[exec],
-            wait_semaphores: &[],
-            signal_semaphores: &[],
+            submits: &[SubmitInfo {
+                command_buffers: &[exec],
+                wait_semaphores: &[],
+                signal_semaphores: &[],
+            }],
         });
 
         self.inner_device.wait_idle();

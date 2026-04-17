@@ -41,7 +41,11 @@ impl Surface {
             if formats.is_empty() || present_modes.is_empty() {
                 return None;
             } else {
-                return Some(SwapchainSupport { capabilities, formats, present_modes });
+                return Some(SwapchainSupport {
+                    capabilities,
+                    formats,
+                    present_modes,
+                });
             }
         }
     }
@@ -74,22 +78,9 @@ impl InnerSwapchain {
 
         let support = surface.get_swapchain_support(device.physical_device.handle).expect("Swapchain not supported!!");
 
-        let present_mode = {
-            if support.present_modes.contains(&vk::PresentModeKHR::MAILBOX) {
-                vk::PresentModeKHR::MAILBOX
-            } else {
-                vk::PresentModeKHR::FIFO
-            }
-        };
+        let present_mode = { if support.present_modes.contains(&vk::PresentModeKHR::MAILBOX) { vk::PresentModeKHR::MAILBOX } else { vk::PresentModeKHR::FIFO } };
 
-        let surface_format = {
-            support
-                .formats
-                .iter()
-                .cloned()
-                .find(|f| f.format == vk::Format::R16G16B16A16_SFLOAT && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR)
-                .unwrap_or_else(|| support.formats[0])
-        };
+        let surface_format = { support.formats.iter().cloned().find(|f| f.format == vk::Format::R16G16B16A16_SFLOAT && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR).unwrap_or_else(|| support.formats[0]) };
 
         let extent = {
             if support.capabilities.current_extent.width != u32::MAX {
@@ -145,7 +136,9 @@ impl InnerSwapchain {
             let mut t: Vec<Semaphore> = vec![];
 
             for _ in 0..swapchain_description.image_count {
-                t.push(Semaphore::Binary(crate::BinarySemaphore { handle: device.create_binary_semaphore() }));
+                t.push(Semaphore::Binary(crate::BinarySemaphore {
+                    handle: device.create_binary_semaphore(),
+                }));
             }
 
             t
@@ -156,8 +149,12 @@ impl InnerSwapchain {
             let mut m: Vec<Fence> = vec![];
 
             for _ in 0..swapchain_description.image_count {
-                t.push(Semaphore::Binary(crate::BinarySemaphore { handle: device.create_binary_semaphore() }));
-                m.push(Fence { handle: device.create_fence(true) });
+                t.push(Semaphore::Binary(crate::BinarySemaphore {
+                    handle: device.create_binary_semaphore(),
+                }));
+                m.push(Fence {
+                    handle: device.create_fence(true),
+                });
             }
 
             (t, m)
@@ -272,7 +269,7 @@ impl InnerSwapchain {
         let present_info = vk::PresentInfoKHR::default().swapchains(&handle).image_indices(&index).wait_semaphores(&sem);
 
         unsafe {
-            self.swapchain_loader.queue_present(self.device.graphics_queue, &present_info).expect("Failed to preset image!!");
+            self.swapchain_loader.queue_present(self.device.queues[0], &present_info).expect("Failed to preset image!!");
         }
     }
 }
