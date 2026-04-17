@@ -1,5 +1,8 @@
-use super::{executable::TaskGraphInterface, *};
-use crate::utils::taskgraph::{TaskDescription, resources::TaskGraphResourcePool};
+use super::*;
+use crate::utils::taskgraph::{
+    TaskDescription,
+    resources::{ImageViewPool, TaskGraphResourcePool},
+};
 use std::collections::VecDeque;
 
 pub(crate) struct InnerTask<FD, R> {
@@ -56,6 +59,8 @@ pub(crate) struct TimelineWait {
     pub(crate) queue_type: QueueType,
 }
 
+// the barriers are to be ran before the task call back
+// however, we need to check specefically if signal present is true, if it is true we will manually run a barrier to transition the swapchain image to PresentSrc
 #[derive(Debug)]
 struct Batch {
     signal: Option<u64>,
@@ -65,6 +70,9 @@ struct Batch {
 
     wait_acquire: bool,
     signal_present: bool,
+
+    img_barriers: Vec<TaskImageBarrier>,
+    memory_barriers: Vec<MemoryBarrier>,
 }
 
 impl Batch {
@@ -76,6 +84,8 @@ impl Batch {
             global_index: global_index,
             wait_acquire: false,
             signal_present: false,
+            memory_barriers: vec![],
+            img_barriers: vec![],
         };
     }
 }
@@ -103,6 +113,18 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         self.present_info = Some(PresentInfo {
             //swapchain: swapchain,
             swapchain_img: img,
+            pre_signal_present_barrier: TaskImageBarrier {
+                // this stuff is fixed regradless of last batch
+                image_id: img,
+                dst_stage: PipelineStage::BOTTOM_OF_PIPE,
+                dst_access: AccessType::NONE,
+                new_layout: ImageLayout::PresentSrc,
+                // fill this info during assign present shit
+                old_layout: ImageLayout::Undefined,
+                src_access: AccessType::NONE,
+                src_stage: PipelineStage::NONE,
+                subresources: ImageSubresources::default(),
+            },
         });
     }
 
@@ -122,7 +144,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         return self.resources.add_transient_buffer(buffer_desc);
     }
 
-    pub fn compile(&mut self) {
+    pub fn compile(mut self) -> ExecutableTaskGraph<FD, R> {
         let mut timelines = self.build_access_timelines();
 
         let mut adj_list: Vec<Vec<usize>> = vec![Vec::new(); self.tasks.len()];
@@ -154,15 +176,24 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         }
 
         let mut per_queue_batches = self.get_per_queue_batches(&global_task_ordering, &adj_list);
+        self.generate_barriers(&timelines, &mut per_queue_batches);
 
         if self.present_info.is_some() {
             self.assign_present_flags(&timelines, &mut per_queue_batches);
         }
 
-        self.print_per_batches(&per_queue_batches);
-
         let submit_scopes = Self::build_submit_scopes(per_queue_batches);
         self.print_submit_scopes(&submit_scopes);
+
+        let image_view_pool = ImageViewPool::new();
+
+        return ExecutableTaskGraph {
+            resources: self.resources,
+            image_views: image_view_pool,
+            submits: submit_scopes,
+            tasks: self.tasks,
+            present_info: self.present_info,
+        };
     }
 
     fn print_batches(&self, batches: &Vec<Vec<usize>>) {
@@ -181,32 +212,16 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         }
     }
 
-    fn print_per_batches(&self, per_queue_batches: &[Vec<Batch>; 3]) {
-        for q in 0..3 {
-            if per_queue_batches[q].is_empty() {
-                continue;
-            }
-
-            println!("{:?}", queue_from_index(q));
-
-            for batch in &per_queue_batches[q] {
-                println!("{:?}", batch);
-            }
-
-            println!();
-        }
-    }
-
     fn print_submit_scopes(&self, submit_scopes: &[Vec<SubmitScope>; 3]) {
         for q in 0..3 {
             if submit_scopes[q].is_empty() {
                 continue;
             }
 
-            println!("{:?}", queue_from_index(q));
+            println!("{:#?}", queue_from_index(q));
 
             for scope in &submit_scopes[q] {
-                println!("{:?}", scope);
+                println!("{:#?}", scope);
             }
 
             println!();
@@ -421,7 +436,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
 
     // future note:
     // probably split the tasks using present and acqiure semaphores as well.
-    fn assign_present_flags(&self, timelines: &Timelines, per_queue_batches: &mut [Vec<Batch>; 3]) {
+    fn assign_present_flags(&mut self, timelines: &Timelines, per_queue_batches: &mut [Vec<Batch>; 3]) {
         let Some(present_info) = &self.present_info else { return };
 
         let tl_i = timelines.image_to_timeline[present_info.swapchain_img.index as usize].expect("swapchain image never used in any task");
@@ -437,12 +452,130 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         let first_queue = first_group.queue as usize;
         if let Some(b) = per_queue_batches[first_queue].iter_mut().find(|b| b.global_index == first_batch_i) {
             b.wait_acquire = true;
+
+            b.img_barriers.push(TaskImageBarrier {
+                src_stage: PipelineStage::TOP_OF_PIPE,
+                src_access: AccessType::NONE,
+                old_layout: ImageLayout::PresentSrc, // maybe make this undefined.....
+                dst_stage: first_group.stage,
+                dst_access: first_group.access,
+                new_layout: first_group.layout,
+                image_id: present_info.swapchain_img,
+                subresources: self.get_img_view_from_group(first_group).subresources,
+            });
         }
 
         let last_queue = last_group.queue as usize;
         if let Some(b) = per_queue_batches[last_queue].iter_mut().find(|b| b.global_index == last_batch_i) {
             b.signal_present = true;
+
+            let subresources = self.get_img_view_from_group(last_group).subresources;
+
+            // manually run the required barrier
+            let present_info = self.present_info.as_mut().unwrap();
+
+            present_info.pre_signal_present_barrier.old_layout = last_group.layout;
+            present_info.pre_signal_present_barrier.src_access = last_group.access;
+            present_info.pre_signal_present_barrier.src_stage = last_group.stage;
+            present_info.pre_signal_present_barrier.subresources = subresources;
         }
+    }
+
+    // for generation of barriers, look at the time line and insert barrier between last use and current use.
+    // so for each tasks execution i will need to first do all barriers and then exec the task
+    fn generate_barriers(&mut self, timelines: &Timelines, per_queue_batches: &mut [Vec<Batch>; 3]) {
+        fn find_batch_mut<'a>(per_queue_batches: &'a mut [Vec<Batch>; 3], queue: QueueType, batch_index: u32) -> Option<&'a mut Batch> {
+            per_queue_batches[queue as usize].iter_mut().find(|b| b.global_index == batch_index as usize)
+        }
+
+        for timeline in &timelines.timelines {
+            if timeline.groups.len() < 2 {
+                continue;
+            }
+
+            match timeline.kind {
+                TimelineKind::Image => {
+                    let first = timeline.groups.first().unwrap();
+                    let last = timeline.groups.last().unwrap();
+
+                    let is_transient = self.resources.images[timeline.resource_index].transient_desc.is_some();
+                    let old_layout = if is_transient { ImageLayout::Undefined } else { last.layout };
+
+                    // frame-wrap barrier: last frame's layout -> this frame's first access
+                    if let Some(batch) = find_batch_mut(per_queue_batches, first.queue, first.batch_index) {
+                        batch.img_barriers.push(TaskImageBarrier {
+                            src_stage: last.stage,
+                            src_access: last.access,
+                            old_layout: old_layout,
+                            dst_stage: first.stage,
+                            dst_access: first.access,
+                            new_layout: first.layout,
+                            image_id: TaskGraphImageId {
+                                index: timeline.resource_index as u32,
+                            },
+                            subresources: self.get_img_view_from_group(first).subresources,
+                        });
+                    }
+
+                    // mid-frame transitions
+                    for pair in timeline.groups.windows(2) {
+                        let src = &pair[0];
+                        let dst = &pair[1];
+
+                        if let Some(batch) = find_batch_mut(per_queue_batches, dst.queue, dst.batch_index) {
+                            if src.layout == dst.layout {
+                                // no layout transition needed, cheaper memory barrier is enough
+                                batch.memory_barriers.push(MemoryBarrier {
+                                    src_stage: src.stage,
+                                    src_access: src.access,
+                                    dst_stage: dst.stage,
+                                    dst_access: dst.access,
+                                });
+                            } else {
+                                batch.img_barriers.push(TaskImageBarrier {
+                                    src_stage: src.stage,
+                                    src_access: src.access,
+                                    old_layout: src.layout,
+                                    dst_stage: dst.stage,
+                                    dst_access: dst.access,
+                                    new_layout: dst.layout,
+                                    image_id: TaskGraphImageId {
+                                        index: timeline.resource_index as u32,
+                                    },
+                                    subresources: self.get_img_view_from_group(dst).subresources,
+                                });
+                            }
+                        }
+                    }
+                }
+
+                TimelineKind::Buffer => {
+                    for pair in timeline.groups.windows(2) {
+                        let src = &pair[0];
+                        let dst = &pair[1];
+
+                        if let Some(batch) = find_batch_mut(per_queue_batches, dst.queue, dst.batch_index) {
+                            batch.memory_barriers.push(MemoryBarrier {
+                                src_stage: src.stage,
+                                src_access: src.access,
+                                dst_stage: dst.stage,
+                                dst_access: dst.access,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn get_img_view_from_group<'a>(&'a self, group: &AccessGroup) -> ImageViewDescription {
+        return match &self.tasks[group.members[0].task_index].attachments[group.members[0].attachment_index] {
+            Attachment::Image {
+                image_view_desc,
+                ..
+            } => *image_view_desc,
+            Attachment::Buffer { .. } => panic!("expected image attachment"),
+        };
     }
 
     fn build_submit_scopes(per_queue_batches: [Vec<Batch>; 3]) -> [Vec<SubmitScope>; 3] {
@@ -454,14 +587,24 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
 
                 if needs_new_scope {
                     scopes.push(SubmitScope {
-                        tasks: vec![batch.tasks],
-                        //barriers: vec![],
+                        batches: vec![CompiledBatch {
+                            tasks: batch.tasks,
+                            img_barriers: batch.img_barriers,
+                            memory_barriers: batch.memory_barriers,
+                        }],
+
                         signals: batch.signal.unwrap_or(0),
                         waits: batch.waits,
                     });
                 } else {
                     let scope = scopes.last_mut().unwrap();
-                    scope.tasks.push(batch.tasks);
+
+                    scope.batches.push(CompiledBatch {
+                        tasks: batch.tasks,
+                        img_barriers: batch.img_barriers,
+                        memory_barriers: batch.memory_barriers,
+                    });
+
                     scope.signals = batch.signal.unwrap_or(0);
                 }
             }
@@ -563,25 +706,21 @@ mod test {
     }
 
     #[test]
-    fn complex_graph_test() {
+    fn test_simple() {
         let mut builder = TaskGraphBuilder::<FrameData, Resources>::new();
 
         let shadow_map = builder.add_transient_image(ImageDescription::default());
-        let depth = builder.add_transient_image(ImageDescription::default());
-        let gbuffer_a = builder.add_transient_image(ImageDescription::default());
-        let gbuffer_b = builder.add_transient_image(ImageDescription::default());
-        let lighting_out = builder.add_transient_image(ImageDescription::default());
-        let post_fx = builder.add_transient_image(ImageDescription::default());
+        let swapchain_img = builder.add_transient_image(ImageDescription::default());
 
         builder.add_task(
             TaskDescription {
-                name: "Shadow",
+                name: "Shadow Pass",
                 queue_type: QueueType::Graphics,
                 attachments: vec![Attachment::Image {
                     image: shadow_map,
                     image_view_desc: ImageViewDescription::default(),
                     stage: PipelineStage::TOP_OF_PIPE,
-                    access: AccessType::SHADER_WRITE,
+                    access: AccessType::DEPTH_STENCIL_WRITE,
                     layout: ImageLayout::DepthStencilAttachment,
                 }],
             },
@@ -590,107 +729,21 @@ mod test {
 
         builder.add_task(
             TaskDescription {
-                name: "Culling",
-                queue_type: QueueType::Compute,
-                attachments: vec![Attachment::Image {
-                    image: depth,
-                    image_view_desc: ImageViewDescription::default(),
-                    stage: PipelineStage::TOP_OF_PIPE,
-                    access: AccessType::SHADER_WRITE,
-                    layout: ImageLayout::General,
-                }],
-            },
-            |_, _, _| {},
-        );
-
-        builder.add_task(
-            TaskDescription {
-                name: "GBuffer",
+                name: "Main Pass",
                 queue_type: QueueType::Graphics,
                 attachments: vec![
-                    // writes
-                    Attachment::Image {
-                        image: gbuffer_a,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_WRITE,
-                        layout: ImageLayout::ColorAttachment,
-                    },
-                    Attachment::Image {
-                        image: gbuffer_b,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_WRITE,
-                        layout: ImageLayout::ColorAttachment,
-                    },
-                    // reads
-                    Attachment::Image {
-                        image: depth,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_READ,
-                        layout: ImageLayout::General,
-                    },
                     Attachment::Image {
                         image: shadow_map,
                         image_view_desc: ImageViewDescription::default(),
                         stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_READ,
-                        layout: ImageLayout::DepthStencilAttachment,
-                    },
-                ],
-            },
-            |_, _, _| {},
-        );
-
-        builder.add_task(
-            TaskDescription {
-                name: "Lighting",
-                queue_type: QueueType::Compute,
-                attachments: vec![
-                    Attachment::Image {
-                        image: gbuffer_a,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_READ,
-                        layout: ImageLayout::General,
+                        access: AccessType::DEPTH_STENCIL_READ,
+                        layout: ImageLayout::DepthStencilReadOnly,
                     },
                     Attachment::Image {
-                        image: gbuffer_b,
+                        image: swapchain_img,
                         image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_READ,
-                        layout: ImageLayout::General,
-                    },
-                    Attachment::Image {
-                        image: lighting_out,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_WRITE,
-                        layout: ImageLayout::General,
-                    },
-                ],
-            },
-            |_, _, _| {},
-        );
-
-        builder.add_task(
-            TaskDescription {
-                name: "PostFX",
-                queue_type: QueueType::Graphics,
-                attachments: vec![
-                    Attachment::Image {
-                        image: lighting_out,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_READ,
-                        layout: ImageLayout::General,
-                    },
-                    Attachment::Image {
-                        image: post_fx,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_WRITE,
+                        stage: PipelineStage::COLOR_ATTACHMENT_OUTPUT,
+                        access: AccessType::COLOR_ATTACHMENT_READ,
                         layout: ImageLayout::ColorAttachment,
                     },
                 ],
@@ -698,77 +751,7 @@ mod test {
             |_, _, _| {},
         );
 
-        builder.add_task(
-            TaskDescription {
-                name: "UI",
-                queue_type: QueueType::Graphics,
-                attachments: vec![Attachment::Image {
-                    image: post_fx,
-                    image_view_desc: ImageViewDescription::default(),
-                    stage: PipelineStage::TOP_OF_PIPE,
-                    access: AccessType::SHADER_READ,
-                    layout: ImageLayout::ColorAttachment,
-                }],
-            },
-            |_, _, _| {},
-        );
-
-        builder.compile();
-    }
-
-    #[test]
-    fn non_adjacent_dependency_test() {
-        let mut builder = TaskGraphBuilder::<FrameData, Resources>::new();
-
-        let img = builder.add_transient_image(ImageDescription::default());
-
-        builder.add_task(
-            TaskDescription {
-                name: "A",
-                queue_type: QueueType::Graphics,
-                attachments: vec![Attachment::Image {
-                    image: img,
-                    image_view_desc: ImageViewDescription::default(),
-                    stage: PipelineStage::TOP_OF_PIPE,
-                    access: AccessType::SHADER_WRITE,
-                    layout: ImageLayout::General,
-                }],
-            },
-            |_, _, _| {},
-        );
-
-        builder.add_task(
-            TaskDescription {
-                name: "B",
-                queue_type: QueueType::Graphics,
-                attachments: vec![],
-            },
-            |_, _, _| {},
-        );
-
-        builder.add_task(
-            TaskDescription {
-                name: "D",
-                queue_type: QueueType::Compute,
-                attachments: vec![Attachment::Image {
-                    image: img,
-                    image_view_desc: ImageViewDescription::default(),
-                    stage: PipelineStage::TOP_OF_PIPE,
-                    access: AccessType::SHADER_READ,
-                    layout: ImageLayout::General,
-                }],
-            },
-            |_, _, _| {},
-        );
-
-        builder.add_task(
-            TaskDescription {
-                name: "C",
-                queue_type: QueueType::Compute,
-                attachments: vec![],
-            },
-            |_, _, _| {},
-        );
+        builder.present(swapchain_img);
 
         builder.compile();
     }

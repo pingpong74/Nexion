@@ -3,6 +3,7 @@ mod executable;
 mod resources;
 
 pub use builder::*;
+pub use executable::*;
 
 use crate::*;
 
@@ -41,8 +42,9 @@ pub struct TaskGraphInterface<'s> {
     pub recorder: &'s mut CommandRecorder,
 }
 
+#[derive(Debug)]
 pub(crate) struct TaskImageBarrier {
-    pub(crate) task_image: TaskGraphImageId,
+    pub(crate) image_id: TaskGraphImageId,
     pub(crate) old_layout: ImageLayout,
     pub(crate) new_layout: ImageLayout,
     pub(crate) src_stage: PipelineStage,
@@ -53,9 +55,15 @@ pub(crate) struct TaskImageBarrier {
 }
 
 #[derive(Debug)]
+pub(crate) struct CompiledBatch {
+    tasks: Vec<usize>,
+    img_barriers: Vec<TaskImageBarrier>,
+    memory_barriers: Vec<MemoryBarrier>,
+}
+
+#[derive(Debug)]
 pub(crate) struct SubmitScope {
-    pub(crate) tasks: Vec<Vec<usize>>,
-    //pub(crate) barriers: Vec<(Vec<TaskImageBarrier>, Vec<MemoryBarrier>)>,
+    pub(crate) batches: Vec<CompiledBatch>,
     pub(crate) signals: u64,
     pub(crate) waits: Vec<TimelineWait>,
 }
@@ -63,4 +71,5 @@ pub(crate) struct SubmitScope {
 pub(crate) struct PresentInfo {
     //pub(crate) swapchain: Swapchain,
     pub(crate) swapchain_img: TaskGraphImageId,
+    pub(crate) pre_signal_present_barrier: TaskImageBarrier,
 }
