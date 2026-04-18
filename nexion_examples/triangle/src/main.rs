@@ -356,6 +356,20 @@ impl Drop for VulkanApp {
     }
 }
 
+struct Runner {
+    window: Option<Window>,
+    app: Option<VulkanApp>,
+}
+
+impl Runner {
+    fn new() -> Runner {
+        return Runner {
+            window: None,
+            app: None,
+        };
+    }
+}
+
 #[allow(unused)]
 impl ApplicationHandler for VulkanApp {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {}
@@ -374,7 +388,6 @@ impl ApplicationHandler for VulkanApp {
                 self.render();
                 let duration = start.elapsed();
                 self.time += duration.as_secs_f32();
-                //println!("{}", duration.as_millis());
 
                 self.window.request_redraw();
             }

@@ -95,7 +95,7 @@ impl VulkanApp {
                 ..Default::default()
             });
 
-        let mut task_graph_builder = TaskGraphBuilder::new(&device);
+        let mut task_graph_builder = TaskGraphBuilder::<FrameData, Resources>::new(&device);
 
         let swapchain_img = task_graph_builder.add_external_image(ImageId::null());
 
@@ -168,11 +168,6 @@ impl ApplicationHandler for Runner {
                     .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0)),
             )
             .expect("Failed to create window");
-
-        window
-            .set_cursor_grab(winit::window::CursorGrabMode::Locked)
-            .expect(":(");
-        window.set_cursor_visible(false);
 
         self.app = Some(VulkanApp::new(&window));
         self.window = Some(window);
