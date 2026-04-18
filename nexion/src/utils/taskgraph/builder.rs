@@ -1,3 +1,5 @@
+use gpu_allocator::vulkan::AllocationCreateDesc;
+
 use super::*;
 use crate::utils::taskgraph::{
     TaskDescription,
@@ -37,15 +39,9 @@ struct GroupMember {
 }
 
 struct ResourceTimeline {
-    pub(crate) kind: TimelineKind,
+    pub(crate) kind: ResourceKind,
     pub(crate) resource_index: usize,
     pub(crate) groups: Vec<AccessGroup>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TimelineKind {
-    Image,
-    Buffer,
 }
 
 struct Timelines {
@@ -290,7 +286,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                         } else {
                             let i = timelines.len();
                             timelines.push(ResourceTimeline {
-                                kind: TimelineKind::Image,
+                                kind: ResourceKind::Image,
                                 resource_index: ri,
                                 groups: Vec::new(),
                             });
@@ -318,7 +314,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                         } else {
                             let i = timelines.len();
                             timelines.push(ResourceTimeline {
-                                kind: TimelineKind::Buffer,
+                                kind: ResourceKind::Buffer,
                                 resource_index: ri,
                                 groups: Vec::new(),
                             });
@@ -410,6 +406,236 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         }
 
         return batches;
+    }
+
+    fn alias_memory(&mut self, timeline: &Timelines, global_ordering: &Vec<Vec<usize>>) -> ([TransientMemoryBlock; 2], [Vec<TransientMemoryInfo>; 2]) {
+        //GpuOnly, CpuToGpu
+        let mut res_heaps = [Vec::new(), Vec::new()];
+
+        let mut transient_resource_heaps = [
+            TransientMemoryBlock {
+                memory: Allocation::default(),
+                size: 0,
+                mem_type: MemoryLocation::GpuOnly,
+            },
+            TransientMemoryBlock {
+                memory: Allocation::default(),
+                size: 0,
+                mem_type: MemoryLocation::CpuToGpu,
+            },
+        ];
+
+        // create images, calculate lifetime and put them in the correct memory bucket
+        for (i, image) in self.resources.images.iter_mut().enumerate() {
+            let desc = match image.transient_desc {
+                Some(d) => d,
+                None => {
+                    continue;
+                }
+            };
+
+            let (no_alloc_image, requirements) = self.device.inner_device.create_image_no_alloc(&desc);
+
+            image.image = no_alloc_image;
+
+            let index = match desc.memory_type.to_vk_flag() {
+                MemoryLocation::CpuToGpu => 1,
+                MemoryLocation::GpuOnly => 0,
+                _ => panic!("Not supported Unknown type!!"),
+            };
+
+            let tl_idx = timeline.image_to_timeline[i].expect("Transient image missing timeline");
+            let tl = &timeline.timelines[tl_idx];
+
+            let mut start = tl.groups.first().unwrap().batch_index;
+            let mut end = tl.groups.last().unwrap().batch_index;
+
+            res_heaps[index].push(TransientMemoryInfo {
+                requirements: requirements,
+                offset: 0,
+                res_kind: ResourceKind::Image,
+                res_idx: i,
+                start_step: start,
+                end_step: end,
+            });
+        }
+
+        // create buffers, calculate lifetime and put them into the correct memory bucket
+        for (i, buffer) in self.resources.buffers.iter_mut().enumerate() {
+            let desc = match buffer.transient_desc {
+                Some(d) => d,
+                None => {
+                    continue;
+                }
+            };
+
+            let (no_alloc_buffer, requirements) = self.device.inner_device.create_buffer_no_alloc(&desc);
+
+            buffer.buffer = no_alloc_buffer;
+
+            let index = match desc.memory_type.to_vk_flag() {
+                MemoryLocation::CpuToGpu => 1,
+                MemoryLocation::GpuOnly => 0,
+                _ => panic!("Not supported Unknown type!!"),
+            };
+
+            let tl_idx = timeline.buffer_to_timeline[i].expect("Transient image missing timeline");
+            let tl = &timeline.timelines[tl_idx];
+
+            let mut start = tl.groups.first().unwrap().batch_index;
+            let mut end = tl.groups.last().unwrap().batch_index;
+
+            res_heaps[index].push(TransientMemoryInfo {
+                requirements: requirements,
+                offset: 0,
+                res_kind: ResourceKind::Buffer,
+                res_idx: i,
+                start_step: start,
+                end_step: end,
+            });
+        }
+
+        // now  we can assign offsets to each resource in each heapp
+        for (i, heap) in res_heaps.iter_mut().enumerate() {
+            if heap.is_empty() {
+                continue;
+            }
+
+            heap.sort_by_key(|m| (m.start_step, std::cmp::Reverse(m.requirements.size)));
+
+            let mut active: Vec<usize> = Vec::new();
+            let mut free_list: Vec<(u64, u64)> = Vec::new();
+
+            let mut heap_size: u64 = 0;
+            let mut alignment: u64 = 1;
+            let mut memory_bits: u32 = 0xFFFFFFFF;
+
+            // the actual allocation algorithmmm
+            for i in 0..heap.len() {
+                let start = heap[i].start_step;
+
+                let mut j = 0;
+                while j < active.len() {
+                    let idx = active[j];
+
+                    if heap[idx].end_step < start {
+                        free_list.push((heap[idx].offset, heap[idx].requirements.size));
+                        active.swap_remove(j);
+                    } else {
+                        j += 1;
+                    }
+                }
+
+                free_list.sort_by_key(|&(o, _)| o);
+
+                let mut merged: Vec<(u64, u64)> = Vec::new();
+                for (offset, size) in free_list.drain(..) {
+                    if let Some(last) = merged.last_mut() {
+                        if last.0 + last.1 == offset {
+                            last.1 += size;
+                            continue;
+                        }
+                    }
+                    merged.push((offset, size));
+                }
+                free_list = merged;
+
+                let size = heap[i].requirements.size;
+                let align = heap[i].requirements.alignment;
+
+                alignment = alignment.max(heap[i].requirements.alignment);
+                memory_bits &= heap[i].requirements.memory_type_bits;
+
+                let mut best_idx: Option<usize> = None;
+                let mut best_waste = u64::MAX;
+
+                for (k, &(free_offset, free_size)) in free_list.iter().enumerate() {
+                    let aligned = align_up(free_offset, align);
+                    let padding = aligned - free_offset;
+
+                    if free_size >= padding + size {
+                        let waste = free_size - (padding + size);
+
+                        if waste < best_waste {
+                            best_waste = waste;
+                            best_idx = Some(k);
+                        }
+                    }
+                }
+
+                let mut reused = false;
+
+                if let Some(k) = best_idx {
+                    let (free_offset, free_size) = free_list[k];
+
+                    let aligned = align_up(free_offset, align);
+                    let padding = aligned - free_offset;
+
+                    heap[i].offset = aligned;
+
+                    let mut new_blocks = Vec::new();
+
+                    if padding > 0 {
+                        new_blocks.push((free_offset, padding));
+                    }
+
+                    let remaining = free_size - (padding + size);
+                    if remaining > 0 {
+                        new_blocks.push((aligned + size, remaining));
+                    }
+
+                    free_list.swap_remove(k);
+                    free_list.extend(new_blocks);
+
+                    reused = true;
+                }
+
+                if !reused {
+                    heap_size = align_up(heap_size, align);
+                    heap[i].offset = heap_size;
+                    heap_size += size;
+                }
+
+                active.push(i);
+            }
+
+            assert!(memory_bits != 0);
+
+            let alloc_desc = AllocationCreateDesc {
+                name: "Task graph memory heap",
+                requirements: vk::MemoryRequirements {
+                    alignment: alignment,
+                    size: heap_size,
+                    memory_type_bits: memory_bits,
+                },
+                location: match i {
+                    0 => MemoryLocation::GpuOnly,
+                    1 => MemoryLocation::CpuToGpu,
+                    _ => panic!("This shouldmt happen"),
+                },
+                linear: false,
+                allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
+            };
+
+            transient_resource_heaps[i] = TransientMemoryBlock {
+                memory: unsafe { self.device.inner_device.allocator.get().as_mut().unwrap().allocate(&alloc_desc).expect("Failed to allocate memory on device") },
+                size: heap_size,
+                mem_type: match i {
+                    0 => MemoryLocation::GpuOnly,
+                    1 => MemoryLocation::CpuToGpu,
+                    _ => panic!("??"),
+                },
+            };
+        }
+
+        // bind all the memory nowww yayyyyyy
+        for (i, heap) in res_heaps.iter().enumerate() {
+            for mem_info in heap {
+                // todo this
+            }
+        }
+
+        return (transient_resource_heaps, res_heaps);
     }
 
     fn get_per_queue_batches(&self, global_batches: &Vec<Vec<usize>>, adj_list: &Vec<Vec<usize>>) -> [Vec<Batch>; 3] {
@@ -553,7 +779,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
             }
 
             match timeline.kind {
-                TimelineKind::Image => {
+                ResourceKind::Image => {
                     let first = timeline.groups.first().unwrap();
                     let last = timeline.groups.last().unwrap();
 
@@ -608,7 +834,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                     }
                 }
 
-                TimelineKind::Buffer => {
+                ResourceKind::Buffer => {
                     for pair in timeline.groups.windows(2) {
                         let src = &pair[0];
                         let dst = &pair[1];
@@ -676,137 +902,3 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         })
     }
 }
-
-/*#[cfg(test)]
-mod test {
-    use super::*;
-
-    struct FrameData {}
-
-    struct Resources {}
-
-    #[test]
-    fn test() {
-        let mut builder = TaskGraphBuilder::<FrameData, Resources>::new();
-
-        let shadow_map = builder.add_transient_image(ImageDescription::default());
-        let gbuffer_depth = builder.add_transient_image(ImageDescription::default());
-        let gbuffer_color = builder.add_transient_image(ImageDescription::default());
-
-        builder.add_task(
-            TaskDescription {
-                name: "Shadow",
-                queue_type: QueueType::Graphics,
-                attachments: vec![Attachment::Image {
-                    image: shadow_map,
-                    image_view_desc: ImageViewDescription::default(),
-                    stage: PipelineStage::TOP_OF_PIPE,
-                    access: AccessType::SHADER_WRITE,
-                    layout: ImageLayout::DepthStencilAttachment,
-                }],
-            },
-            |_, _, _| {},
-        );
-
-        builder.add_task(
-            TaskDescription {
-                name: "Depth",
-                queue_type: QueueType::Graphics,
-                attachments: vec![Attachment::Image {
-                    image: gbuffer_depth,
-                    image_view_desc: ImageViewDescription::default(),
-                    stage: PipelineStage::TOP_OF_PIPE,
-                    access: AccessType::SHADER_WRITE,
-                    layout: ImageLayout::DepthStencilAttachment,
-                }],
-            },
-            |_, _, _| {},
-        );
-
-        builder.add_task(
-            TaskDescription {
-                name: "Main",
-                queue_type: QueueType::Graphics,
-                attachments: vec![
-                    Attachment::Image {
-                        image: gbuffer_color,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_WRITE,
-                        layout: ImageLayout::DepthStencilAttachment,
-                    },
-                    Attachment::Image {
-                        image: gbuffer_depth,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_READ,
-                        layout: ImageLayout::DepthStencilAttachment,
-                    },
-                    Attachment::Image {
-                        image: shadow_map,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::SHADER_READ,
-                        layout: ImageLayout::DepthStencilAttachment,
-                    },
-                ],
-            },
-            |_, _, _| {},
-        );
-
-        builder.present(gbuffer_color);
-
-        builder.compile();
-    }
-
-    #[test]
-    fn test_simple() {
-        let mut builder = TaskGraphBuilder::<FrameData, Resources>::new();
-
-        let shadow_map = builder.add_transient_image(ImageDescription::default());
-        let swapchain_img = builder.add_transient_image(ImageDescription::default());
-
-        builder.add_task(
-            TaskDescription {
-                name: "Shadow Pass",
-                queue_type: QueueType::Graphics,
-                attachments: vec![Attachment::Image {
-                    image: shadow_map,
-                    image_view_desc: ImageViewDescription::default(),
-                    stage: PipelineStage::TOP_OF_PIPE,
-                    access: AccessType::DEPTH_STENCIL_WRITE,
-                    layout: ImageLayout::DepthStencilAttachment,
-                }],
-            },
-            |_, _, _| {},
-        );
-
-        builder.add_task(
-            TaskDescription {
-                name: "Main Pass",
-                queue_type: QueueType::Graphics,
-                attachments: vec![
-                    Attachment::Image {
-                        image: shadow_map,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::TOP_OF_PIPE,
-                        access: AccessType::DEPTH_STENCIL_READ,
-                        layout: ImageLayout::DepthStencilReadOnly,
-                    },
-                    Attachment::Image {
-                        image: swapchain_img,
-                        image_view_desc: ImageViewDescription::default(),
-                        stage: PipelineStage::COLOR_ATTACHMENT_OUTPUT,
-                        access: AccessType::COLOR_ATTACHMENT_READ,
-                        layout: ImageLayout::ColorAttachment,
-                    },
-                ],
-            },
-            |_, _, _| {},
-        );
-
-        builder.present(swapchain_img);
-
-        builder.compile();
-    }
-} */

@@ -2,8 +2,10 @@ mod builder;
 mod executable;
 mod resources;
 
+use ash::vk;
 pub use builder::*;
 pub use executable::*;
+use gpu_allocator::{MemoryLocation, vulkan::Allocation};
 
 use crate::{
     utils::taskgraph::resources::{ImageViewPool, TaskGraphResourcePool},
@@ -79,6 +81,27 @@ pub(crate) struct TaskImageBarrier {
     pub(crate) src_access: AccessType,
     pub(crate) dst_access: AccessType,
     pub(crate) subresources: ImageSubresources,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResourceKind {
+    Image,
+    Buffer,
+}
+
+pub(crate) struct TransientMemoryBlock {
+    memory: Allocation,
+    size: u64,
+    mem_type: MemoryLocation,
+}
+
+pub(crate) struct TransientMemoryInfo {
+    requirements: vk::MemoryRequirements,
+    res_kind: ResourceKind,
+    offset: u64,
+    res_idx: usize,
+    start_step: u32,
+    end_step: u32,
 }
 
 #[derive(Debug)]

@@ -589,7 +589,7 @@ impl InnerDevice {
     }
 }
 
-//// Queue submission ////
+// Queue submission
 impl InnerDevice {
     // How do i get rid of unessacary allocations
     pub(crate) fn submit(&self, submit: &QueueSubmitInfo) {
@@ -652,6 +652,55 @@ impl InnerDevice {
         unsafe {
             self.handle.queue_wait_idle(self.queues[queue_type as usize]).expect("Failed to wait for queue");
         }
+    }
+}
+
+// task graph helpers
+impl InnerDevice {
+    pub(crate) fn create_image_no_alloc(&mut self, image_desc: &ImageDescription) -> (ImageId, vk::MemoryRequirements) {
+        let image_create_info = vk::ImageCreateInfo::default()
+            .usage(image_desc.usage.to_vk())
+            .extent(image_desc.extent.to_vk())
+            .format(image_desc.format.to_vk_format())
+            .array_layers(image_desc.array_layers)
+            .mip_levels(image_desc.mip_levels)
+            .initial_layout(vk::ImageLayout::UNDEFINED)
+            .image_type(image_desc.image_type.to_vk())
+            .samples(image_desc.samples.to_vk_flags())
+            .tiling(vk::ImageTiling::OPTIMAL);
+
+        let image = unsafe { self.handle.create_image(&image_create_info, None).expect("Failed to create Image") };
+
+        let memory_requirements = unsafe { self.handle.get_image_memory_requirements(image) };
+
+        let id = unsafe {
+            (&mut *self.image_pool.get()).add(ImageSlot {
+                handle: image,
+                allocation: Allocation::default(),
+                format: image_desc.format.to_vk_format(),
+            })
+        };
+
+        return (ImageId { id: id }, memory_requirements);
+    }
+
+    pub(crate) fn create_buffer_no_alloc(&mut self, buffer_desc: &BufferDescription) -> (BufferId, vk::MemoryRequirements) {
+        let indices = [self.physical_device.queue_families.compute_family.unwrap(), self.physical_device.queue_families.graphics_family.unwrap(), self.physical_device.queue_families.transfer_family.unwrap()];
+
+        let buffer_create_info = vk::BufferCreateInfo::default().usage(buffer_desc.usage.to_vk() | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS).size(buffer_desc.size).sharing_mode(vk::SharingMode::CONCURRENT).queue_family_indices(&indices);
+
+        let buffer = unsafe { self.handle.create_buffer(&buffer_create_info, None).expect("Failed to create buffer ") };
+        let memory_requirements = unsafe { self.handle.get_buffer_memory_requirements(buffer) };
+
+        let raw_id = unsafe {
+            (&mut *self.buffer_pool.get()).add(BufferSlot {
+                handle: buffer,
+                address: 0,
+                allocation: Allocation::default(),
+            })
+        };
+
+        return (BufferId { id: raw_id }, memory_requirements);
     }
 }
 
