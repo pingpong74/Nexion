@@ -5,7 +5,10 @@ mod resources;
 pub use builder::*;
 pub use executable::*;
 
-use crate::*;
+use crate::{
+    utils::taskgraph::resources::{ImageViewPool, TaskGraphResourcePool},
+    *,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TaskGraphImageId {
@@ -40,9 +43,33 @@ pub struct TaskDescription {
 
 pub struct TaskGraphInterface<'s> {
     pub recorder: &'s mut CommandRecorder,
+    pub(crate) resource_pool: &'s TaskGraphResourcePool,
+    pub(crate) image_view_pool: &'s ImageViewPool,
+}
+
+impl<'s> TaskGraphInterface<'s> {
+    pub fn image(&self, id: TaskGraphImageId) -> ImageId {
+        self.resource_pool.image(&id).image
+    }
+
+    pub fn buffer(&self, id: TaskGraphBufferId) -> BufferId {
+        self.resource_pool.buffer(&id).buffer
+    }
+
+    pub fn image_view(&self, id: TaskGraphImageId, view_desc: ImageViewDescription) -> ImageViewId {
+        let image = self.resource_pool.image(&id).image;
+        self.image_view_pool.get(image, view_desc).expect("image view not found, was it registered as an attachment?")
+    }
 }
 
 #[derive(Debug)]
+pub(crate) struct TimelineWait {
+    pub(crate) signal: u64,
+    pub(crate) pipeline_stage: PipelineStage,
+    pub(crate) queue_type: QueueType,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct TaskImageBarrier {
     pub(crate) image_id: TaskGraphImageId,
     pub(crate) old_layout: ImageLayout,
@@ -65,11 +92,26 @@ pub(crate) struct CompiledBatch {
 pub(crate) struct SubmitScope {
     pub(crate) batches: Vec<CompiledBatch>,
     pub(crate) signals: u64,
+    pub(crate) signal_stage: PipelineStage,
     pub(crate) waits: Vec<TimelineWait>,
+    pub(crate) wait_acquire: bool,
+    pub(crate) signal_present: bool,
 }
 
 pub(crate) struct PresentInfo {
-    //pub(crate) swapchain: Swapchain,
+    pub(crate) swapchain: Swapchain,
     pub(crate) swapchain_img: TaskGraphImageId,
     pub(crate) pre_signal_present_barrier: TaskImageBarrier,
+    pub(crate) present_semaphore: Semaphore,
+    pub(crate) wait_semaphore: Semaphore,
+    pub(crate) fence: Fence,
+}
+
+fn queue_from_index(i: usize) -> QueueType {
+    return match i {
+        0 => QueueType::Graphics,
+        1 => QueueType::Transfer,
+        2 => QueueType::Compute,
+        _ => panic!(),
+    };
 }

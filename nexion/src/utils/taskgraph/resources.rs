@@ -6,7 +6,6 @@ use crate::*;
 pub(crate) struct InnerTaskGraphImage {
     pub(crate) image: ImageId,
     pub(crate) transient_desc: Option<ImageDescription>,
-    pub(crate) usage_flags: ImageUsage,
 }
 
 impl InnerTaskGraphImage {
@@ -44,7 +43,6 @@ impl TaskGraphResourcePool {
         self.images.push(InnerTaskGraphImage {
             image,
             transient_desc: None,
-            usage_flags: ImageUsage::empty(),
         });
         TaskGraphImageId { index }
     }
@@ -54,7 +52,6 @@ impl TaskGraphResourcePool {
         self.images.push(InnerTaskGraphImage {
             image: ImageId::null(),
             transient_desc: Some(desc),
-            usage_flags: ImageUsage::empty(),
         });
         TaskGraphImageId { index }
     }
@@ -109,7 +106,11 @@ impl ImageViewPool {
         self.views.insert((image, view_desc), view);
     }
 
-    pub(crate) fn get(&self, image: ImageId, view_desc: ImageViewDescription) -> ImageViewId {
-        *self.views.get(&(image, view_desc)).unwrap()
+    pub(crate) fn get(&self, image: ImageId, view_desc: ImageViewDescription) -> Option<ImageViewId> {
+        self.views.get(&(image, view_desc)).map(|v| *v)
+    }
+
+    pub(crate) fn add_swapchain_img(&mut self, image: ImageId, image_view: ImageViewId) {
+        self.views.entry((image, ImageViewDescription::default())).or_insert(image_view);
     }
 }

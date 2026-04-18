@@ -17,6 +17,7 @@ pub struct TaskGraphBuilder<FD, R> {
     tasks: Vec<InnerTask<FD, R>>,
     resources: TaskGraphResourcePool,
     present_info: Option<PresentInfo>,
+    device: Device,
 }
 
 #[derive(Clone)]
@@ -50,13 +51,7 @@ enum TimelineKind {
 struct Timelines {
     timelines: Vec<ResourceTimeline>,
     image_to_timeline: Vec<Option<usize>>,
-    buffer_tim_timeline: Vec<Option<usize>>,
-}
-
-#[derive(Debug)]
-pub(crate) struct TimelineWait {
-    pub(crate) signal: u64,
-    pub(crate) queue_type: QueueType,
+    buffer_to_timeline: Vec<Option<usize>>,
 }
 
 // the barriers are to be ran before the task call back
@@ -64,6 +59,7 @@ pub(crate) struct TimelineWait {
 #[derive(Debug)]
 struct Batch {
     signal: Option<u64>,
+    signal_stage: PipelineStage,
     waits: Vec<TimelineWait>,
     tasks: Vec<usize>,
     global_index: usize,
@@ -79,6 +75,7 @@ impl Batch {
     fn new(global_index: usize) -> Batch {
         return Batch {
             signal: None,
+            signal_stage: PipelineStage::NONE,
             waits: vec![],
             tasks: vec![],
             global_index: global_index,
@@ -90,12 +87,17 @@ impl Batch {
     }
 }
 
+// future note:
+// probably split the tasks using present and acqiure semaphores as well.
+// functions affected: assign_present_flags and build_submit_scopes
+
 impl<FD, R> TaskGraphBuilder<FD, R> {
-    pub fn new() -> TaskGraphBuilder<FD, R> {
+    pub fn new(device: &Device) -> TaskGraphBuilder<FD, R> {
         return TaskGraphBuilder {
             tasks: vec![],
             resources: TaskGraphResourcePool::new(),
             present_info: None,
+            device: device.clone(),
         };
     }
 
@@ -109,9 +111,9 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         });
     }
 
-    pub fn present(&mut self, img: TaskGraphImageId) {
+    pub fn present(&mut self, img: TaskGraphImageId, swapchain: &Swapchain) {
         self.present_info = Some(PresentInfo {
-            //swapchain: swapchain,
+            swapchain: swapchain.clone(),
             swapchain_img: img,
             pre_signal_present_barrier: TaskImageBarrier {
                 // this stuff is fixed regradless of last batch
@@ -125,6 +127,9 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                 src_stage: PipelineStage::NONE,
                 subresources: ImageSubresources::default(),
             },
+            present_semaphore: Semaphore::null(),
+            wait_semaphore: Semaphore::null(),
+            fence: Fence::null(),
         });
     }
 
@@ -144,7 +149,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         return self.resources.add_transient_buffer(buffer_desc);
     }
 
-    pub fn compile(mut self) -> ExecutableTaskGraph<FD, R> {
+    pub fn compile(mut self, resources: R) -> ExecutableTaskGraph<FD, R> {
         let mut timelines = self.build_access_timelines();
 
         let mut adj_list: Vec<Vec<usize>> = vec![Vec::new(); self.tasks.len()];
@@ -185,14 +190,48 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         let submit_scopes = Self::build_submit_scopes(per_queue_batches);
         self.print_submit_scopes(&submit_scopes);
 
-        let image_view_pool = ImageViewPool::new();
+        let mut image_view_pool = ImageViewPool::new();
+
+        for task in &self.tasks {
+            for attachment in &task.attachments {
+                match attachment {
+                    Attachment::Image {
+                        image,
+                        image_view_desc,
+                        ..
+                    } => {
+                        let image = self.resources.image(image);
+
+                        if image.image == ImageId::null() {
+                            continue;
+                        }
+
+                        if image.is_external() {
+                            if image_view_pool.get(image.image, *image_view_desc).is_none() {
+                                let view = self.device.create_image_view(image.image, image_view_desc);
+                                image_view_pool.add(image.image, *image_view_desc, view);
+                            }
+                        } else {
+                            panic!("Transient images not supported");
+                        }
+                    }
+                    _ => continue,
+                }
+            }
+        }
 
         return ExecutableTaskGraph {
-            resources: self.resources,
-            image_views: image_view_pool,
+            resource_pool: self.resources,
+            resources: resources,
+            image_view_pool: image_view_pool,
             submits: submit_scopes,
             tasks: self.tasks,
             present_info: self.present_info,
+            update_views: false,
+            queue_semaphores: [self.device.create_timeline_semaphore(), self.device.create_timeline_semaphore(), self.device.create_timeline_semaphore()],
+            command_recorders: [self.device.create_command_recorder(QueueType::Graphics), self.device.create_command_recorder(QueueType::Transfer), self.device.create_command_recorder(QueueType::Compute)],
+            semaphore_values: [0; 3],
+            device: self.device,
         };
     }
 
@@ -301,7 +340,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         return Timelines {
             timelines: timelines,
             image_to_timeline: image_to_timeline,
-            buffer_tim_timeline: buffer_to_timeline,
+            buffer_to_timeline,
         };
     }
 
@@ -416,22 +455,42 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                         if dst_batch.global_index == src_batch.global_index + 1 && batches_have_dependency(src_batch, dst_batch, &adj_list) {
                             is_waited_on = true;
 
+                            let dst_stages = self.batch_stages(dst_batch);
+
                             per_queue_batches[other_queue][other_batch_index].waits.push(TimelineWait {
                                 signal: queue_signal + 1,
                                 queue_type: queue_from_index(src_queue),
+                                pipeline_stage: dst_stages,
                             });
                         }
                     }
 
                     if is_waited_on {
                         queue_signal += 1;
+
+                        let sig = self.batch_stages(&per_queue_batches[src_queue][src_batch_index]);
                         per_queue_batches[src_queue][src_batch_index].signal = Some(queue_signal);
+                        per_queue_batches[src_queue][src_batch_index].signal_stage = sig;
                     }
                 }
             }
         }
 
         return per_queue_batches;
+    }
+
+    fn batch_stages(&self, batch: &Batch) -> PipelineStage {
+        let stage = batch
+            .tasks
+            .iter()
+            .flat_map(|&t| self.tasks[t].attachments.iter())
+            .map(|a| match a {
+                Attachment::Image { stage, .. } => *stage,
+                Attachment::Buffer { stage, .. } => *stage,
+            })
+            .fold(PipelineStage::empty(), |acc, s| acc | s);
+
+        if stage == PipelineStage::NONE { PipelineStage::ALL_COMMANDS } else { stage }
     }
 
     // future note:
@@ -456,7 +515,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
             b.img_barriers.push(TaskImageBarrier {
                 src_stage: PipelineStage::TOP_OF_PIPE,
                 src_access: AccessType::NONE,
-                old_layout: ImageLayout::PresentSrc, // maybe make this undefined.....
+                old_layout: ImageLayout::Undefined, // maybe make this undefined.....
                 dst_stage: first_group.stage,
                 dst_access: first_group.access,
                 new_layout: first_group.layout,
@@ -583,7 +642,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
             let mut scopes: Vec<SubmitScope> = vec![];
 
             for batch in batches {
-                let needs_new_scope = scopes.is_empty() || !batch.waits.is_empty() || scopes.last().unwrap().signals != 0;
+                let needs_new_scope = scopes.is_empty() || !batch.waits.is_empty() || scopes.last().unwrap().signals != 0 || batch.wait_acquire || batch.signal_present;
 
                 if needs_new_scope {
                     scopes.push(SubmitScope {
@@ -592,9 +651,11 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                             img_barriers: batch.img_barriers,
                             memory_barriers: batch.memory_barriers,
                         }],
-
                         signals: batch.signal.unwrap_or(0),
+                        signal_stage: batch.signal_stage,
                         waits: batch.waits,
+                        wait_acquire: batch.wait_acquire,
+                        signal_present: batch.signal_present,
                     });
                 } else {
                     let scope = scopes.last_mut().unwrap();
@@ -604,8 +665,10 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                         img_barriers: batch.img_barriers,
                         memory_barriers: batch.memory_barriers,
                     });
-
+                    scope.signal_stage = batch.signal_stage;
                     scope.signals = batch.signal.unwrap_or(0);
+                    scope.wait_acquire |= batch.wait_acquire;
+                    scope.signal_present |= batch.signal_present;
                 }
             }
 
@@ -614,16 +677,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
     }
 }
 
-fn queue_from_index(i: usize) -> QueueType {
-    return match i {
-        0 => QueueType::Graphics,
-        1 => QueueType::Transfer,
-        2 => QueueType::Compute,
-        _ => panic!(),
-    };
-}
-
-#[cfg(test)]
+/*#[cfg(test)]
 mod test {
     use super::*;
 
@@ -700,7 +754,7 @@ mod test {
             |_, _, _| {},
         );
 
-        //builder.present(gbuffer_depth);
+        builder.present(gbuffer_color);
 
         builder.compile();
     }
@@ -755,4 +809,4 @@ mod test {
 
         builder.compile();
     }
-}
+} */

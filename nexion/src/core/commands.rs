@@ -483,28 +483,36 @@ impl Drop for CommandRecorder {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct ExecutableCommandBuffer {
     pub(crate) handle: vk::CommandBuffer,
     pub(crate) queue_type: QueueType,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Fence {
     pub(crate) handle: vk::Fence,
 }
 
-#[derive(Clone, Copy)]
+impl Fence {
+    pub fn null() -> Fence {
+        return Fence {
+            handle: vk::Fence::null(),
+        };
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct BinarySemaphore {
     pub(crate) handle: vk::Semaphore,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct TimelineSemaphore {
     pub(crate) handle: vk::Semaphore,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum Semaphore {
     Binary(BinarySemaphore),
     Timeline(TimelineSemaphore),
@@ -516,5 +524,11 @@ impl Semaphore {
             Self::Binary(b) => b.handle,
             Self::Timeline(t) => t.handle,
         };
+    }
+
+    pub fn null() -> Semaphore {
+        return Semaphore::Binary(BinarySemaphore {
+            handle: vk::Semaphore::null(),
+        });
     }
 }

@@ -264,6 +264,7 @@ impl InnerSwapchain {
         };
         let sem = [self.preset_semaphores[index as usize].handle()];
         let handle = [self.handle];
+
         let index = [index];
 
         let present_info = vk::PresentInfoKHR::default().swapchains(&handle).image_indices(&index).wait_semaphores(&sem);

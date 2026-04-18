@@ -10,8 +10,6 @@ use winit::{
 
 use std::sync::Arc;
 
-const FRAME_IN_FLIGHT: usize = 3;
-
 vertex!(MyVertex {
     input_rate: Vertex,
     pos: [f32; 2],
@@ -30,7 +28,7 @@ struct VulkanApp {
     texture: Texture,
     texture_sampler: SamplerId,
     time: f32,
-    frame_data: [CommandRecorder; FRAME_IN_FLIGHT],
+    frame_data: CommandRecorder,
 }
 
 impl VulkanApp {
@@ -59,7 +57,7 @@ impl VulkanApp {
             &window,
             &SwapchainDescription {
                 image_count: 5,
-                frames_in_flight: FRAME_IN_FLIGHT,
+                frames_in_flight: 1,
                 width: size.width,
                 height: size.height,
             },
@@ -77,6 +75,11 @@ impl VulkanApp {
                     color: &[Format::Rgba16Float],
                     depth: None,
                     stencil: None,
+                },
+                push_constants: PushConstantsDescription {
+                    stage_flags: ShaderStages::all(),
+                    offset: 0,
+                    size: 8,
                 },
                 ..Default::default()
             });
@@ -196,7 +199,7 @@ impl VulkanApp {
         device.submit(&QueueSubmitInfo {
             fence: None,
             submits: &[SubmitInfo {
-                command_buffers: &[exec_cmd],
+                command_buffers: &[exec_buffer],
                 wait_semaphores: &[],
                 signal_semaphores: &[],
             }],
@@ -220,11 +223,7 @@ impl VulkanApp {
         });
 
         return VulkanApp {
-            frame_data: [
-                device.create_command_recorder(QueueType::Graphics),
-                device.create_command_recorder(QueueType::Graphics),
-                device.create_command_recorder(QueueType::Graphics),
-            ],
+            frame_data: device.create_command_recorder(QueueType::Graphics),
             window: window,
             instance: instance,
             device: device,
@@ -262,24 +261,25 @@ impl VulkanApp {
             .write_data_to_buffer(self.color_buffer, &[color]);
 
         let acquired_image = self.swapchain.acquire_image();
-        let curr_frame = acquired_image.curr_frame;
 
-        self.frame_data[curr_frame].reset();
+        self.frame_data.reset();
 
-        self.frame_data[curr_frame].begin_recording(CommandBufferUsage::OneTimeSubmit);
+        self.frame_data
+            .begin_recording(CommandBufferUsage::OneTimeSubmit);
 
-        self.frame_data[curr_frame].pipeline_barrier(&[Barrier::Image(ImageBarrier {
-            image: acquired_image.image,
-            old_layout: ImageLayout::Undefined,
-            new_layout: ImageLayout::ColorAttachment,
-            src_stage: PipelineStage::TOP_OF_PIPE,
-            dst_stage: PipelineStage::COLOR_ATTACHMENT_OUTPUT,
-            src_access: AccessType::NONE,
-            dst_access: AccessType::COLOR_ATTACHMENT_WRITE,
-            ..Default::default()
-        })]);
+        self.frame_data
+            .pipeline_barrier(&[Barrier::Image(ImageBarrier {
+                image: acquired_image.image,
+                old_layout: ImageLayout::Undefined,
+                new_layout: ImageLayout::ColorAttachment,
+                src_stage: PipelineStage::TOP_OF_PIPE,
+                dst_stage: PipelineStage::COLOR_ATTACHMENT_OUTPUT,
+                src_access: AccessType::NONE,
+                dst_access: AccessType::COLOR_ATTACHMENT_WRITE,
+                ..Default::default()
+            })]);
 
-        self.frame_data[curr_frame].begin_rendering(&RenderingBeginInfo {
+        self.frame_data.begin_rendering(&RenderingBeginInfo {
             render_area: RenderArea {
                 offset: Offset2D { x: 0, y: 0 },
                 extent: Extent2D {
@@ -300,27 +300,29 @@ impl VulkanApp {
             stencil_attachment: None,
         });
 
-        self.frame_data[curr_frame].set_push_constants(
+        self.frame_data.set_push_constants(
             &self.device.get_buffer_address(self.color_buffer),
             self.raster_pipeline,
         );
-        self.frame_data[curr_frame].bind_pipeline(self.raster_pipeline);
-        self.frame_data[curr_frame].set_viewport_and_scissor(size.width, size.height);
-        self.frame_data[curr_frame].bind_vertex_buffer(self.vertex_buffer, 0);
-        self.frame_data[curr_frame].draw(6, 1, 0, 0);
+        self.frame_data.bind_pipeline(self.raster_pipeline);
+        self.frame_data
+            .set_viewport_and_scissor(size.width, size.height);
+        self.frame_data.bind_vertex_buffer(self.vertex_buffer, 0);
+        self.frame_data.draw(6, 1, 0, 0);
 
-        self.frame_data[curr_frame].end_rendering();
-        self.frame_data[curr_frame].pipeline_barrier(&[Barrier::Image(ImageBarrier {
-            image: acquired_image.image,
-            old_layout: ImageLayout::ColorAttachment,
-            new_layout: ImageLayout::PresentSrc,
-            src_stage: PipelineStage::COLOR_ATTACHMENT_OUTPUT,
-            dst_stage: PipelineStage::BOTTOM_OF_PIPE,
-            src_access: AccessType::COLOR_ATTACHMENT_WRITE,
-            dst_access: AccessType::NONE,
-            ..Default::default()
-        })]);
-        let exec_buffer = self.frame_data[curr_frame].end_recording();
+        self.frame_data.end_rendering();
+        self.frame_data
+            .pipeline_barrier(&[Barrier::Image(ImageBarrier {
+                image: acquired_image.image,
+                old_layout: ImageLayout::ColorAttachment,
+                new_layout: ImageLayout::PresentSrc,
+                src_stage: PipelineStage::COLOR_ATTACHMENT_OUTPUT,
+                dst_stage: PipelineStage::BOTTOM_OF_PIPE,
+                src_access: AccessType::COLOR_ATTACHMENT_WRITE,
+                dst_access: AccessType::NONE,
+                ..Default::default()
+            })]);
+        let exec_buffer = self.frame_data.end_recording();
 
         self.device.submit(&QueueSubmitInfo {
             fence: Some(acquired_image.fence),

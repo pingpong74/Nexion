@@ -603,7 +603,6 @@ impl InnerDevice {
         let mut wait_infos_storage = Vec::with_capacity(submits.len());
         let mut cmd_infos_storage = Vec::with_capacity(submits.len());
 
-        // --- Phase 1: build all storage ---
         for s in submits {
             signal_infos_storage.push(s.signal_semaphores.iter().map(|sem| vk::SemaphoreSubmitInfo::default().semaphore(sem.semaphore.handle()).stage_mask(sem.pipeline_stage.to_vk()).value(sem.value.unwrap_or(0))).collect::<Vec<_>>());
 
@@ -617,7 +616,7 @@ impl InnerDevice {
                     .map(|cb| {
                         assert!(cb.queue_type == cmd_type);
 
-                        vk::CommandBufferSubmitInfo::default().command_buffer(cb.handle).device_mask(0)
+                        vk::CommandBufferSubmitInfo::default().command_buffer(cb.handle).device_mask(1)
                     })
                     .collect::<Vec<_>>(),
             );

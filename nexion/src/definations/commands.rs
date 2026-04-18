@@ -557,12 +557,14 @@ pub enum Barrier {
 pub struct DrawMeshTasksIndirect {}
 
 //Submit info
+#[derive(Debug)]
 pub struct SemaphoreInfo {
     pub semaphore: Semaphore,
     pub pipeline_stage: PipelineStage,
     pub value: Option<u64>,
 }
 
+#[derive(Debug)]
 pub struct SubmitInfo<'a> {
     pub command_buffers: &'a [ExecutableCommandBuffer],
     pub wait_semaphores: &'a [SemaphoreInfo],
