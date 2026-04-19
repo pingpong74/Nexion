@@ -83,7 +83,7 @@ pub(crate) struct TaskImageBarrier {
     pub(crate) subresources: ImageSubresources,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResourceKind {
     Image,
     Buffer,
@@ -95,6 +95,7 @@ pub(crate) struct TransientMemoryBlock {
     mem_type: MemoryLocation,
 }
 
+#[derive(Debug, Clone)]
 pub(crate) struct TransientMemoryInfo {
     requirements: vk::MemoryRequirements,
     res_kind: ResourceKind,

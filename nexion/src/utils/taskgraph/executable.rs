@@ -5,6 +5,7 @@ use crate::*;
 pub struct ExecutableTaskGraph<FD, R> {
     pub(crate) resource_pool: TaskGraphResourcePool,
     pub(crate) image_view_pool: ImageViewPool,
+    pub(crate) transient_memory_blocks: [Option<TransientMemoryBlock>; 2],
     pub(crate) submits: [Vec<SubmitScope>; 3],
     pub(crate) tasks: Vec<InnerTask<FD, R>>,
     pub(crate) present_info: Option<PresentInfo>,
@@ -213,4 +214,17 @@ impl<FD, R> ExecutableTaskGraph<FD, R> {
     }
 
     fn update_view(&mut self) {}
+}
+
+impl<FD, R> Drop for ExecutableTaskGraph<FD, R> {
+    fn drop(&mut self) {
+        unsafe {
+            self.device.inner_device.allocator.get().as_mut().unwrap().free(self.transient_memory_blocks[0].take().unwrap().memory).expect("Failed to deallocate transeint memory");
+            self.device.inner_device.allocator.get().as_mut().unwrap().free(self.transient_memory_blocks[1].take().unwrap().memory).expect("Failed to deallocate transeint memory");
+
+            for sem in self.queue_semaphores {
+                self.device.destroy_semaphore(sem);
+            }
+        }
+    }
 }

@@ -176,6 +176,11 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
             }
         }
 
+        // mem aliasing
+        let (mem_blocks, mem_info) = self.alias_memory(&timelines);
+
+        visualize_aliasing(&mem_blocks, &mem_info);
+
         let mut per_queue_batches = self.get_per_queue_batches(&global_task_ordering, &adj_list);
         self.generate_barriers(&timelines, &mut per_queue_batches);
 
@@ -184,7 +189,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         }
 
         let submit_scopes = Self::build_submit_scopes(per_queue_batches);
-        self.print_submit_scopes(&submit_scopes);
+        self.print_submit_scopes_minimal(&submit_scopes);
 
         let mut image_view_pool = ImageViewPool::new();
 
@@ -202,14 +207,19 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                             continue;
                         }
 
-                        if image.is_external() {
+                        if image_view_pool.get(image.image, *image_view_desc).is_none() {
+                            let view = self.device.create_image_view(image.image, image_view_desc);
+                            image_view_pool.add(image.image, *image_view_desc, view);
+                        }
+
+                        /*if image.is_external() {
                             if image_view_pool.get(image.image, *image_view_desc).is_none() {
                                 let view = self.device.create_image_view(image.image, image_view_desc);
                                 image_view_pool.add(image.image, *image_view_desc, view);
                             }
                         } else {
                             panic!("Transient images not supported");
-                        }
+                        } */
                     }
                     _ => continue,
                 }
@@ -220,6 +230,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
             resource_pool: self.resources,
             resources: resources,
             image_view_pool: image_view_pool,
+            transient_memory_blocks: mem_blocks.map(Some),
             submits: submit_scopes,
             tasks: self.tasks,
             present_info: self.present_info,
@@ -263,7 +274,65 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         }
     }
 
-    // looks at lifetimes and gruops tasks wtogther per resources
+    fn print_submit_scopes_minimal(&self, submit_scopes: &[Vec<SubmitScope>; 3]) {
+        for q in 0..3 {
+            if submit_scopes[q].is_empty() {
+                continue;
+            }
+
+            println!("=== {:?} ===", queue_from_index(q));
+
+            for (scope_i, scope) in submit_scopes[q].iter().enumerate() {
+                println!("  Scope {}:", scope_i);
+
+                // Print batches as a chain
+                print!("    ");
+                for (batch_i, batch) in scope.batches.iter().enumerate() {
+                    print!("[");
+
+                    for (i, &task_idx) in batch.tasks.iter().enumerate() {
+                        print!("{}", self.tasks[task_idx].name);
+
+                        if i + 1 < batch.tasks.len() {
+                            print!(", ");
+                        }
+                    }
+
+                    print!("]");
+
+                    if batch_i + 1 < scope.batches.len() {
+                        print!(" -> ");
+                    }
+                }
+                println!();
+
+                // Waits
+                if !scope.waits.is_empty() {
+                    println!("    waits:");
+                    for wait in &scope.waits {
+                        println!("      {:?}", wait);
+                    }
+                }
+
+                // Signals
+                println!("    signals: {} @ {:?}", scope.signals, scope.signal_stage);
+
+                if scope.wait_acquire {
+                    println!("    wait_acquire");
+                }
+
+                if scope.signal_present {
+                    println!("    signal_present");
+                }
+
+                println!();
+            }
+
+            println!();
+        }
+    }
+
+    // looks at lifetimes and gruops tasks togther per resources
     fn build_access_timelines(&mut self) -> Timelines {
         let mut timelines: Vec<ResourceTimeline> = Vec::new();
         let mut image_to_timeline: Vec<Option<usize>> = vec![None; self.resources.images.len()];
@@ -340,13 +409,15 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         };
     }
 
+    // should i not merge when queues are different??
+    // not merging creates over sync...
     fn push_to_timeline(timeline: &mut ResourceTimeline, stage: PipelineStage, access: crate::AccessType, layout: ImageLayout, queue: crate::QueueType, member: GroupMember) {
         // I mean, we should just merge even diffrent types of reads too
         let can_merge = timeline.groups.last().map_or(false, |last| {
             let both_readonly = !last.access.is_write() && !access.is_write();
             let same_layout = last.layout == layout;
-            let same_queue = last.queue == queue;
-            both_readonly && same_layout && same_queue
+            //let same_queue = last.queue == queue;
+            both_readonly && same_layout
         });
 
         if can_merge {
@@ -408,7 +479,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         return batches;
     }
 
-    fn alias_memory(&mut self, timeline: &Timelines, global_ordering: &Vec<Vec<usize>>) -> ([TransientMemoryBlock; 2], [Vec<TransientMemoryInfo>; 2]) {
+    fn alias_memory(&mut self, timeline: &Timelines) -> ([TransientMemoryBlock; 2], [Vec<TransientMemoryInfo>; 2]) {
         //GpuOnly, CpuToGpu
         let mut res_heaps = [Vec::new(), Vec::new()];
 
@@ -427,8 +498,8 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
 
         // create images, calculate lifetime and put them in the correct memory bucket
         for (i, image) in self.resources.images.iter_mut().enumerate() {
-            let desc = match image.transient_desc {
-                Some(d) => d,
+            let desc = match &image.transient_desc {
+                Some(d) => *d,
                 None => {
                     continue;
                 }
@@ -447,16 +518,13 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
             let tl_idx = timeline.image_to_timeline[i].expect("Transient image missing timeline");
             let tl = &timeline.timelines[tl_idx];
 
-            let mut start = tl.groups.first().unwrap().batch_index;
-            let mut end = tl.groups.last().unwrap().batch_index;
-
             res_heaps[index].push(TransientMemoryInfo {
                 requirements: requirements,
                 offset: 0,
                 res_kind: ResourceKind::Image,
                 res_idx: i,
-                start_step: start,
-                end_step: end,
+                start_step: tl.groups.first().unwrap().batch_index,
+                end_step: tl.groups.last().unwrap().batch_index,
             });
         }
 
@@ -482,8 +550,8 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
             let tl_idx = timeline.buffer_to_timeline[i].expect("Transient image missing timeline");
             let tl = &timeline.timelines[tl_idx];
 
-            let mut start = tl.groups.first().unwrap().batch_index;
-            let mut end = tl.groups.last().unwrap().batch_index;
+            let start = tl.groups.first().unwrap().batch_index;
+            let end = tl.groups.last().unwrap().batch_index;
 
             res_heaps[index].push(TransientMemoryInfo {
                 requirements: requirements,
@@ -631,7 +699,26 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         // bind all the memory nowww yayyyyyy
         for (i, heap) in res_heaps.iter().enumerate() {
             for mem_info in heap {
-                // todo this
+                match mem_info.res_kind {
+                    ResourceKind::Buffer => unsafe {
+                        let buffer = self.resources.buffer(&TaskGraphBufferId {
+                            index: mem_info.res_idx as u32,
+                        });
+
+                        let buffer = (&mut *self.device.inner_device.buffer_pool.get()).get_ref(buffer.buffer.id);
+
+                        self.device.inner_device.handle.bind_buffer_memory(buffer.handle, transient_resource_heaps[i].memory.memory(), transient_resource_heaps[i].memory.offset() + mem_info.offset).expect("Failed to bind memory");
+                    },
+                    ResourceKind::Image => unsafe {
+                        let image = self.resources.image(&TaskGraphImageId {
+                            index: mem_info.res_idx as u32,
+                        });
+
+                        let image = (&mut *self.device.inner_device.image_pool.get()).get_ref(image.image.id);
+
+                        self.device.inner_device.handle.bind_image_memory(image.handle, transient_resource_heaps[i].memory.memory(), transient_resource_heaps[i].memory.offset() + mem_info.offset).expect("Failed to bind memory");
+                    },
+                };
             }
         }
 
@@ -900,5 +987,143 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
 
             scopes
         })
+    }
+}
+
+fn align_up(x: u64, align: u64) -> u64 {
+    debug_assert!(align.is_power_of_two());
+    return (x + align - 1) & !(align - 1);
+}
+
+fn visualize_aliasing(heaps: &[TransientMemoryBlock; 2], res_heaps: &[Vec<TransientMemoryInfo>; 2]) {
+    let heap_names = ["GpuOnly", "CpuToGpu"];
+
+    for heap_idx in 0..2 {
+        let heap = &heaps[heap_idx];
+        let resources = &res_heaps[heap_idx];
+
+        if resources.is_empty() {
+            continue;
+        }
+
+        println!("\n╔══════════════════════════════════════════════════════╗");
+        println!("║  Heap: {:10}  total size: {:10} bytes        ║", heap_names[heap_idx], heap.size);
+        println!("╚══════════════════════════════════════════════════════╝");
+
+        // --- 1. Memory Layout View (horizontal bar per resource) ---
+        println!("\n  [Memory Layout]  (each char ≈ {} bytes)", (heap.size / 60).max(1));
+
+        let bar_width: u64 = 60;
+        let scale = heap.size.max(1);
+
+        let mut sorted = resources.to_vec();
+        sorted.sort_by_key(|r| r.offset);
+
+        for res in &sorted {
+            let start_char = (res.offset * bar_width / scale) as usize;
+            let end_char = ((res.offset + res.requirements.size) * bar_width / scale).max(start_char as u64 + 1) as usize;
+            let end_char = end_char.min(bar_width as usize);
+
+            let kind_char = match res.res_kind {
+                ResourceKind::Image => 'I',
+                ResourceKind::Buffer => 'B',
+            };
+
+            let mut bar = vec![' '; bar_width as usize];
+            for c in start_char..end_char {
+                bar[c] = kind_char;
+            }
+            // mark start/end explicitly
+            bar[start_char] = '[';
+            if end_char > start_char {
+                bar[end_char - 1] = ']';
+            }
+
+            let bar_str: String = bar.into_iter().collect();
+            println!("  {:?}[{}] offset={:8} size={:8}  |{}|  steps {}..{}", res.res_kind, res.res_idx, res.offset, res.requirements.size, bar_str, res.start_step, res.end_step,);
+        }
+
+        // --- 2. Timeline View (which resources alive at each step) ---
+        let max_step = resources.iter().map(|r| r.end_step).max().unwrap_or(0);
+        let min_step = resources.iter().map(|r| r.start_step).min().unwrap_or(0);
+
+        println!("\n  [Timeline]  steps {}..{}", min_step, max_step);
+
+        // header
+        print!("  step: ");
+        for s in min_step..=max_step {
+            print!("{:<4}", s);
+        }
+        println!();
+
+        for res in &sorted {
+            print!("  {:?}[{}]: ", res.res_kind, res.res_idx);
+            for s in min_step..=max_step {
+                if s >= res.start_step && s <= res.end_step {
+                    print!("████");
+                } else {
+                    print!("    ");
+                }
+            }
+            println!("  offset={} size={}", res.offset, res.requirements.size);
+        }
+
+        // --- 3. Correctness checks ---
+        println!("\n  [Correctness Checks]");
+        let mut errors = 0;
+
+        // Check 1: no two resources with overlapping lifetimes overlap in memory
+        for a in 0..resources.len() {
+            for b in (a + 1)..resources.len() {
+                let ra = &resources[a];
+                let rb = &resources[b];
+
+                let lifetimes_overlap = ra.start_step <= rb.end_step && rb.start_step <= ra.end_step;
+                if !lifetimes_overlap {
+                    continue;
+                }
+
+                let a_start = ra.offset;
+                let a_end = ra.offset + ra.requirements.size;
+                let b_start = rb.offset;
+                let b_end = rb.offset + rb.requirements.size;
+
+                let memory_overlaps = a_start < b_end && b_start < a_end;
+                if memory_overlaps {
+                    println!("  ❌ OVERLAP: {:?}[{}] (off={}, sz={}, steps {}..{}) overlaps {:?}[{}] (off={}, sz={}, steps {}..{})", ra.res_kind, ra.res_idx, ra.offset, ra.requirements.size, ra.start_step, ra.end_step, rb.res_kind, rb.res_idx, rb.offset, rb.requirements.size, rb.start_step, rb.end_step,);
+                    errors += 1;
+                }
+            }
+        }
+
+        // Check 2: no resource exceeds heap bounds
+        for res in resources {
+            if res.offset + res.requirements.size > heap.size {
+                println!("  ❌ OUT OF BOUNDS: {:?}[{}] offset={} + size={} > heap size={}", res.res_kind, res.res_idx, res.offset, res.requirements.size, heap.size);
+                errors += 1;
+            }
+        }
+
+        // Check 3: alignment respected
+        for res in resources {
+            let align = res.requirements.alignment;
+            if align > 0 && res.offset % align != 0 {
+                println!("  ❌ MISALIGNED: {:?}[{}] offset={} not aligned to {}", res.res_kind, res.res_idx, res.offset, align);
+                errors += 1;
+            }
+        }
+
+        if errors == 0 {
+            println!("  ✅ All checks passed! No overlaps, no OOB, alignment ok.");
+        } else {
+            println!("  {} error(s) found.", errors);
+        }
+
+        // Check 4: utilization
+        let used: u64 = resources.iter().map(|r| r.requirements.size).sum();
+        let utilization = used as f64 / heap.size.max(1) as f64 * 100.0;
+        println!("\n  Peak heap size:     {} bytes", heap.size);
+        println!("  Sum of res sizes:   {} bytes", used);
+        println!("  Aliasing savings:   {} bytes  ({:.1}% utilization without aliasing would be {:.1}x larger)", used.saturating_sub(heap.size), utilization, used as f64 / heap.size.max(1) as f64,);
     }
 }

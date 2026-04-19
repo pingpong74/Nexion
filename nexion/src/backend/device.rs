@@ -5,7 +5,7 @@ use crate::{
 
 use ash::vk;
 use gpu_allocator::{vulkan::*, *};
-use std::{cell::UnsafeCell, sync::Arc};
+use std::{cell::UnsafeCell, mem::ManuallyDrop, sync::Arc};
 
 pub(crate) struct QueueFamilyIndices {
     pub graphics_family: Option<u32>,
@@ -27,7 +27,7 @@ pub(crate) struct PhysicalDevice {
 // TODO: Should i use an unsafe cell instead of RwLock?
 
 pub(crate) struct InnerDevice {
-    pub(crate) allocator: UnsafeCell<Allocator>,
+    pub(crate) allocator: ManuallyDrop<UnsafeCell<Allocator>>,
     pub(crate) handle: ash::Device,
     pub(crate) physical_device: PhysicalDevice,
     pub(crate) instance: Arc<InnerInstance>,
@@ -193,7 +193,7 @@ impl InnerDevice {
         return InnerDevice {
             handle: dev,
             physical_device: physical_device,
-            allocator: UnsafeCell::new(allocator),
+            allocator: ManuallyDrop::new(UnsafeCell::new(allocator)),
             instance: instance,
 
             //Resource Pools
@@ -657,7 +657,7 @@ impl InnerDevice {
 
 // task graph helpers
 impl InnerDevice {
-    pub(crate) fn create_image_no_alloc(&mut self, image_desc: &ImageDescription) -> (ImageId, vk::MemoryRequirements) {
+    pub(crate) fn create_image_no_alloc(&self, image_desc: &ImageDescription) -> (ImageId, vk::MemoryRequirements) {
         let image_create_info = vk::ImageCreateInfo::default()
             .usage(image_desc.usage.to_vk())
             .extent(image_desc.extent.to_vk())
@@ -684,7 +684,7 @@ impl InnerDevice {
         return (ImageId { id: id }, memory_requirements);
     }
 
-    pub(crate) fn create_buffer_no_alloc(&mut self, buffer_desc: &BufferDescription) -> (BufferId, vk::MemoryRequirements) {
+    pub(crate) fn create_buffer_no_alloc(&self, buffer_desc: &BufferDescription) -> (BufferId, vk::MemoryRequirements) {
         let indices = [self.physical_device.queue_families.compute_family.unwrap(), self.physical_device.queue_families.graphics_family.unwrap(), self.physical_device.queue_families.transfer_family.unwrap()];
 
         let buffer_create_info = vk::BufferCreateInfo::default().usage(buffer_desc.usage.to_vk() | vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS).size(buffer_desc.size).sharing_mode(vk::SharingMode::CONCURRENT).queue_family_indices(&indices);
@@ -715,7 +715,9 @@ impl Drop for InnerDevice {
             for (res, _) in page {
                 if let Some(slot) = res.take() {
                     unsafe {
-                        self.allocator.get().as_mut().unwrap().free(slot.allocation).expect("Failed to deallocate buffer");
+                        if !slot.allocation.is_null() {
+                            self.allocator.get().as_mut().unwrap().free(slot.allocation).expect("Failed to deallocate buffer");
+                        }
                         self.handle.destroy_buffer(slot.handle, None);
                     }
                 }
@@ -726,7 +728,9 @@ impl Drop for InnerDevice {
             for (res, _) in page {
                 if let Some(slot) = res.take() {
                     unsafe {
-                        self.allocator.get().as_mut().unwrap().free(slot.allocation).expect("Failed to deallocate buffer");
+                        if !slot.allocation.is_null() {
+                            self.allocator.get().as_mut().unwrap().free(slot.allocation).expect("Failed to deallocate image");
+                        }
                         self.handle.destroy_image(slot.handle, None);
                     }
                 }
@@ -755,7 +759,7 @@ impl Drop for InnerDevice {
 
         unsafe {
             self.bindless_descriptors.cleanup(&self.handle, &mut (*self.allocator.get()));
-            std::ptr::drop_in_place(&mut self.allocator);
+            ManuallyDrop::drop(&mut self.allocator);
             self.handle.destroy_device(None);
         }
     }

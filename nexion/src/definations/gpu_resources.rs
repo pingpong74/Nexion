@@ -61,6 +61,7 @@ impl BufferUsage {
 }
 
 /// Buffer descriptions, create mapped works only for perfer host memory type
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BufferDescription {
     pub usage: BufferUsage,
     pub size: vk::DeviceSize,
@@ -79,8 +80,8 @@ impl Default for BufferDescription {
     }
 }
 
-//// IMAGE DESCRIPTION ////
-#[derive(Clone, Copy, Debug)]
+//IMAGE DESCRIPTION
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageType {
     Type1D,
     Type2D,
@@ -116,7 +117,7 @@ impl ImageUsage {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     // --- Unsigned Normalized (UNORM) Formats - Standard Color & Textures ---
     Rgba8Unorm,
@@ -178,6 +179,7 @@ impl Format {
 }
 
 #[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SampleCount {
     Type1,
     Type2,
@@ -201,7 +203,8 @@ impl SampleCount {
         };
     }
 }
-#[derive(Debug, Copy, Clone, PartialEq)]
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum ImageLayout {
     Undefined,
     General,
@@ -231,6 +234,7 @@ impl ImageLayout {
     }
 }
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ImageDescription {
     pub usage: ImageUsage,
     pub format: Format,

@@ -47,7 +47,7 @@ pub struct SwapchainDescription {
 }
 
 /// Wrapper for vk::Extent3D
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Extent3D {
     pub width: u32,
     pub height: u32,
@@ -73,7 +73,10 @@ pub struct Extent2D {
 
 impl Extent2D {
     pub(crate) fn to_vk(&self) -> ash::vk::Extent2D {
-        return ash::vk::Extent2D { width: self.width, height: self.height };
+        return ash::vk::Extent2D {
+            width: self.width,
+            height: self.height,
+        };
     }
 }
 
@@ -87,7 +90,11 @@ pub struct Offset3D {
 
 impl Offset3D {
     pub(crate) fn to_vk(&self) -> ash::vk::Offset3D {
-        return ash::vk::Offset3D { x: self.x, y: self.y, z: self.z };
+        return ash::vk::Offset3D {
+            x: self.x,
+            y: self.y,
+            z: self.z,
+        };
     }
 }
 
@@ -100,6 +107,9 @@ pub struct Offset2D {
 
 impl Offset2D {
     pub(crate) fn to_vk(&self) -> ash::vk::Offset2D {
-        return ash::vk::Offset2D { x: self.x, y: self.y };
+        return ash::vk::Offset2D {
+            x: self.x,
+            y: self.y,
+        };
     }
 }
