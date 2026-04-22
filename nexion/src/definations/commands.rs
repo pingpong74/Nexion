@@ -252,6 +252,16 @@ pub struct DrawIndirectCommand {
     pub first_instance: u32,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct DrawIndexedIndirectCommand {
+    pub index_count: u32,
+    pub instance_count: u32,
+    pub first_index: u32,
+    pub vertex_offset: u32,
+    pub first_instance: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DrawIndirectInfo {
     pub buffer: BufferId,
@@ -332,14 +342,14 @@ pub struct BufferUpdateInfo<'a, T: Copy> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BufferImageCopyInfo {
+pub struct BufferImageCopyInfo<'s> {
     pub buffer: BufferId,
     pub image: ImageId,
     pub dst_image_layout: ImageLayout,
-    pub region: BufferImageCopyRegion,
+    pub region: &'s [BufferImageCopyRegion],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BufferImageCopyRegion {
     pub buffer_offset: u64,
     pub buffer_row_length: u32,

@@ -47,7 +47,7 @@ pub struct SwapchainDescription {
 }
 
 /// Wrapper for vk::Extent3D
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Extent3D {
     pub width: u32,
     pub height: u32,
@@ -65,7 +65,7 @@ impl Extent3D {
 }
 
 /// Wrapper for vk::Extent2D
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Extent2D {
     pub width: u32,
     pub height: u32,
@@ -81,7 +81,7 @@ impl Extent2D {
 }
 
 /// Wrapper for vk::Offset3D
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Offset3D {
     pub x: i32,
     pub y: i32,
@@ -99,7 +99,7 @@ impl Offset3D {
 }
 
 /// Wrapper for vk::Offset2D
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Offset2D {
     pub x: i32,
     pub y: i32,

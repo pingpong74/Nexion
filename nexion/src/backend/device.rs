@@ -376,6 +376,7 @@ impl InnerDevice {
 impl InnerDevice {
     pub(crate) fn create_image(&self, image_desc: &ImageDescription) -> ImageId {
         let image_create_info = vk::ImageCreateInfo::default()
+            .flags(image_desc.create_flags.to_vk())
             .usage(image_desc.usage.to_vk())
             .extent(image_desc.extent.to_vk())
             .format(image_desc.format.to_vk_format())

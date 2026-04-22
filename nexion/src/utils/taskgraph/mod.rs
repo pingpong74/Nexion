@@ -123,12 +123,17 @@ pub(crate) struct SubmitScope {
 }
 
 pub(crate) struct PresentInfo {
-    pub(crate) swapchain: Swapchain,
     pub(crate) swapchain_img: TaskGraphImageId,
     pub(crate) pre_signal_present_barrier: TaskImageBarrier,
     pub(crate) present_semaphore: Semaphore,
     pub(crate) wait_semaphore: Semaphore,
     pub(crate) fence: Fence,
+}
+
+pub(crate) struct PerFrameData {
+    pub(crate) command_recorders: [CommandRecorder; 3],
+    pub(crate) transient_memory_blocks: [Option<TransientMemoryBlock>; 3],
+    pub(crate) last_signaled_values: [u64; 3],
 }
 
 fn queue_from_index(i: usize) -> QueueType {

@@ -33,7 +33,7 @@ impl Texture {
             buffer: texture_write_info.stg_buffer,
             image: self.image,
             dst_image_layout: ImageLayout::TransferDst,
-            region: BufferImageCopyRegion {
+            region: &[BufferImageCopyRegion {
                 buffer_offset: texture_write_info.buffer_offset,
                 buffer_row_length: 0,
                 buffer_image_height: 0,
@@ -54,7 +54,7 @@ impl Texture {
                     height: texture_write_info.height,
                     depth: 1,
                 },
-            },
+            }],
         });
         recorder.pipeline_barrier(&[Barrier::Image(ImageBarrier {
             image: self.image,

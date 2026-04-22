@@ -342,15 +342,13 @@ impl CommandRecorder {
         let src = self.check_and_remeber_buffer_id(info.buffer);
         let dst = self.check_and_remeber_image_id(info.image);
 
-        let region = vk::BufferImageCopy2::default()
-            .buffer_offset(info.region.buffer_offset)
-            .buffer_row_length(info.region.buffer_row_length)
-            .buffer_image_height(info.region.buffer_image_height)
-            .image_subresource(info.region.image_subresource.to_vk_subresource_layers())
-            .image_offset(info.region.image_offset.to_vk())
-            .image_extent(info.region.image_extent.to_vk());
+        let region: SmallVec<[vk::BufferImageCopy2; 6]> = info
+            .region
+            .iter()
+            .map(|r| vk::BufferImageCopy2::default().buffer_offset(r.buffer_offset).buffer_row_length(r.buffer_row_length).buffer_image_height(r.buffer_image_height).image_subresource(r.image_subresource.to_vk_subresource_layers()).image_offset(r.image_offset.to_vk()).image_extent(r.image_extent.to_vk()))
+            .collect();
 
-        let copy_info = vk::CopyBufferToImageInfo2::default().src_buffer(src).dst_image(dst).dst_image_layout(info.dst_image_layout.to_vk_layout()).regions(std::slice::from_ref(&region));
+        let copy_info = vk::CopyBufferToImageInfo2::default().src_buffer(src).dst_image(dst).dst_image_layout(info.dst_image_layout.to_vk_layout()).regions(&region);
 
         unsafe {
             self.device.handle.cmd_copy_buffer_to_image2(self.current_commad_buffer, &copy_info);
@@ -362,15 +360,13 @@ impl CommandRecorder {
         let src = self.check_and_remeber_image_id(info.image);
         let dst = self.check_and_remeber_buffer_id(info.buffer);
 
-        let region = vk::BufferImageCopy2::default()
-            .buffer_offset(info.region.buffer_offset)
-            .buffer_row_length(info.region.buffer_row_length)
-            .buffer_image_height(info.region.buffer_image_height)
-            .image_subresource(info.region.image_subresource.to_vk_subresource_layers())
-            .image_offset(info.region.image_offset.to_vk())
-            .image_extent(info.region.image_extent.to_vk());
+        let region: SmallVec<[vk::BufferImageCopy2; 6]> = info
+            .region
+            .iter()
+            .map(|r| vk::BufferImageCopy2::default().buffer_offset(r.buffer_offset).buffer_row_length(r.buffer_row_length).buffer_image_height(r.buffer_image_height).image_subresource(r.image_subresource.to_vk_subresource_layers()).image_offset(r.image_offset.to_vk()).image_extent(r.image_extent.to_vk()))
+            .collect();
 
-        let copy_info = vk::CopyImageToBufferInfo2::default().src_image(src).src_image_layout(info.dst_image_layout.to_vk_layout()).dst_buffer(dst).regions(std::slice::from_ref(&region));
+        let copy_info = vk::CopyImageToBufferInfo2::default().src_image(src).src_image_layout(info.dst_image_layout.to_vk_layout()).dst_buffer(dst).regions(&region);
 
         unsafe {
             self.device.handle.cmd_copy_image_to_buffer2(self.current_commad_buffer, &copy_info);

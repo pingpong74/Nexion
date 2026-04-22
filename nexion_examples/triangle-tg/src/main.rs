@@ -114,7 +114,7 @@ impl VulkanApp {
             main_pass,
         );
 
-        task_graph_builder.present(swapchain_img, &swapchain);
+        task_graph_builder.present(swapchain_img);
 
         let task_graph = task_graph_builder.compile(Resources {
             pipeline: raster_pipeline,
@@ -131,7 +131,6 @@ impl VulkanApp {
     fn resize(&mut self, size: PhysicalSize<u32>) {
         self.device.wait_idle();
         self.swapchain.recreate_swapchain(size.width, size.height);
-        self.task_graph.resize(&self.swapchain);
     }
 
     fn render(&mut self, size: PhysicalSize<u32>) {
@@ -143,6 +142,7 @@ impl VulkanApp {
 
         self.task_graph.set_swapchain_image(&acquired_img);
         self.task_graph.execute(&FrameData { size });
+        self.swapchain.present();
     }
 }
 

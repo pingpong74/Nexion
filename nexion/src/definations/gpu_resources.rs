@@ -22,6 +22,8 @@ pub enum MemoryType {
     /// while still allowing the Device (GPU) to use it.
     PreferHost,
 
+    HostVisible,
+
     /// Allows the allocator to **automatically select** the most appropriate
     /// memory type based on the resource's usage flags and desired properties.
     Auto,
@@ -32,6 +34,7 @@ impl MemoryType {
         match self {
             Self::DeviceLocal => MemoryLocation::GpuOnly,
             Self::PreferHost => MemoryLocation::CpuToGpu,
+            Self::HostVisible => MemoryLocation::GpuToCpu,
             Self::Auto => MemoryLocation::Unknown,
         }
     }
@@ -66,7 +69,6 @@ pub struct BufferDescription {
     pub usage: BufferUsage,
     pub size: vk::DeviceSize,
     pub memory_type: MemoryType,
-    pub create_mapped: bool,
 }
 
 impl Default for BufferDescription {
@@ -75,7 +77,6 @@ impl Default for BufferDescription {
             usage: BufferUsage::STORAGE,
             size: 10,
             memory_type: MemoryType::Auto,
-            create_mapped: false,
         };
     }
 }
@@ -114,6 +115,32 @@ impl ImageUsage {
     #[inline]
     pub const fn to_vk(self) -> vk::ImageUsageFlags {
         vk::ImageUsageFlags::from_raw(self.bits())
+    }
+}
+
+bitflags::bitflags! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct ImageCreateFlags: u32 {
+        const NONE = 0;
+        const CUBE_COMPATIBLE = vk::ImageCreateFlags::CUBE_COMPATIBLE.as_raw();
+        const ARRAY_2D_COMPATIBLE = vk::ImageCreateFlags::TYPE_2D_ARRAY_COMPATIBLE.as_raw();
+        const MUTABLE_FORMAT = vk::ImageCreateFlags::MUTABLE_FORMAT.as_raw();
+        const ALIAS = vk::ImageCreateFlags::ALIAS.as_raw();
+        const SPARSE_BINDING = vk::ImageCreateFlags::SPARSE_BINDING.as_raw();
+        const SPARSE_RESIDENCY = vk::ImageCreateFlags::SPARSE_RESIDENCY.as_raw();
+        const SPARSE_ALIASED = vk::ImageCreateFlags::SPARSE_ALIASED.as_raw();
+        const BLOCK_TEXEL_VIEW_COMPATIBLE = vk::ImageCreateFlags::BLOCK_TEXEL_VIEW_COMPATIBLE.as_raw();
+        const EXTENDED_USAGE = vk::ImageCreateFlags::EXTENDED_USAGE.as_raw();
+        const PROTECTED = vk::ImageCreateFlags::PROTECTED.as_raw();
+        const DISJOINT = vk::ImageCreateFlags::DISJOINT.as_raw();
+        const CORNER_SAMPLED_NV = vk::ImageCreateFlags::CORNER_SAMPLED_NV.as_raw();
+    }
+}
+
+impl ImageCreateFlags {
+    #[inline]
+    pub const fn to_vk(self) -> vk::ImageCreateFlags {
+        vk::ImageCreateFlags::from_raw(self.bits())
     }
 }
 
@@ -236,6 +263,7 @@ impl ImageLayout {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ImageDescription {
+    pub create_flags: ImageCreateFlags,
     pub usage: ImageUsage,
     pub format: Format,
     pub image_type: ImageType,
@@ -249,6 +277,7 @@ pub struct ImageDescription {
 impl Default for ImageDescription {
     fn default() -> Self {
         return Self {
+            create_flags: ImageCreateFlags::NONE,
             usage: ImageUsage::SAMPLED,
             format: Format::Rgba16Float,
             image_type: ImageType::Type2D,

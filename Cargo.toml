@@ -1,8 +1,7 @@
 [workspace]
 members = [
     "nexion",
-    "nexion_examples/triangle",
-    "nexion_examples/fractal", "nexion_examples/triangle-tg", "nexion_examples/tg_test",
+    "nexion_examples/triangle", "nexion_examples/triangle-tg"
 ]
 resolver = "2"
 

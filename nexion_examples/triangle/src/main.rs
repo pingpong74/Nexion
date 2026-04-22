@@ -144,7 +144,6 @@ impl VulkanApp {
             usage: BufferUsage::TRANSFER_SRC,
             size: bytes.len() as u64,
             memory_type: MemoryType::PreferHost,
-            create_mapped: true,
         });
 
         device.write_data_to_buffer(staging_buffer, &vertex_data);
@@ -153,7 +152,6 @@ impl VulkanApp {
             usage: BufferUsage::TRANSFER_DST | BufferUsage::VERTEX,
             size: 96,
             memory_type: MemoryType::DeviceLocal,
-            create_mapped: false,
         });
 
         let mut recorder = device.create_command_recorder(QueueType::Graphics);
@@ -212,7 +210,6 @@ impl VulkanApp {
             usage: BufferUsage::STORAGE,
             size: 12,
             memory_type: MemoryType::PreferHost,
-            create_mapped: true,
         });
         let color_data = [0.1, 0.8, 0.1];
         device.write_data_to_buffer(color_buffer, &color_data);

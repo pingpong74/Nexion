@@ -107,9 +107,8 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         });
     }
 
-    pub fn present(&mut self, img: TaskGraphImageId, swapchain: &Swapchain) {
+    pub fn present(&mut self, img: TaskGraphImageId) {
         self.present_info = Some(PresentInfo {
-            swapchain: swapchain.clone(),
             swapchain_img: img,
             pre_signal_present_barrier: TaskImageBarrier {
                 // this stuff is fixed regradless of last batch

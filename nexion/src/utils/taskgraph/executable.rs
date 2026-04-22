@@ -27,10 +27,8 @@ struct PreSubmitInfo {
 }
 
 impl<FD, R> ExecutableTaskGraph<FD, R> {
-    pub fn resize(&mut self, swapchain: &Swapchain) {
-        if let Some(present_info) = self.present_info.as_mut() {
-            present_info.swapchain = swapchain.clone();
-        }
+    pub fn get_resources(&mut self) -> &mut R {
+        return &mut self.resources;
     }
 
     pub fn set_swapchain_image(&mut self, acquired_image: &AcquiredImage) {
@@ -206,10 +204,6 @@ impl<FD, R> ExecutableTaskGraph<FD, R> {
                 fence: if use_fence { Some(self.present_info.as_ref().unwrap().fence) } else { None },
                 submits: &submit_info,
             });
-        }
-
-        if let Some(present_info) = &self.present_info {
-            present_info.swapchain.present();
         }
     }
 
