@@ -1,76 +1,157 @@
 use std::collections::HashMap;
 
 use super::{TaskGraphBufferId, TaskGraphImageId};
-use crate::*;
+use crate::{utils::taskgraph::TransientMemoryInfo, *};
 
-pub(crate) struct InnerTaskGraphImage {
-    pub(crate) image: ImageId,
-    pub(crate) transient_desc: Option<ImageDescription>,
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Lifetime {
+    Transient,
+    Persistent,
+    External,
 }
 
-impl InnerTaskGraphImage {
-    pub(crate) fn is_external(&self) -> bool {
-        self.transient_desc.is_none()
-    }
+pub(crate) struct InnerTaskGraphImage {
+    pub(crate) images: Vec<ImageId>,
+    pub(crate) lifetime: Lifetime,
+    // only valid of Lifetime::Transient
+    pub(crate) transient_desc: ImageDescription,
+    pub(crate) transient_mem: TransientMemoryInfo,
 }
 
 pub(crate) struct InnerTaskGraphBuffer {
-    pub(crate) buffer: BufferId,
-    pub(crate) transient_desc: Option<BufferDescription>,
-}
-
-impl InnerTaskGraphBuffer {
-    pub(crate) fn is_external(&self) -> bool {
-        self.transient_desc.is_none()
-    }
+    pub(crate) buffers: Vec<BufferId>,
+    pub(crate) lifetime: Lifetime,
+    // only valid of Lifetime::Transient
+    pub(crate) transient_desc: BufferDescription,
+    pub(crate) transient_mem: TransientMemoryInfo,
 }
 
 pub(crate) struct TaskGraphResourcePool {
     pub(crate) images: Vec<InnerTaskGraphImage>,
     pub(crate) buffers: Vec<InnerTaskGraphBuffer>,
+    pub(crate) frames_in_flight: usize,
 }
 
 impl TaskGraphResourcePool {
-    pub(crate) fn new() -> TaskGraphResourcePool {
+    pub(crate) fn new(frames_in_flight: usize) -> TaskGraphResourcePool {
         return TaskGraphResourcePool {
             images: vec![],
             buffers: vec![],
+            frames_in_flight: frames_in_flight,
+        };
+    }
+
+    pub(crate) fn add_persistent_buffer(&mut self, buffers: Vec<BufferId>) -> TaskGraphBufferId {
+        let id = self.buffers.len();
+
+        self.buffers.push(InnerTaskGraphBuffer {
+            buffers,
+            lifetime: Lifetime::Persistent,
+            transient_desc: BufferDescription::default(),
+            transient_mem: TransientMemoryInfo::default(),
+        });
+
+        return TaskGraphBufferId {
+            index: id as u32,
+        };
+    }
+
+    pub(crate) fn add_persistent_image(&mut self, images: Vec<ImageId>) -> TaskGraphImageId {
+        let id = self.images.len();
+
+        self.images.push(InnerTaskGraphImage {
+            images,
+            lifetime: Lifetime::Persistent,
+            transient_desc: ImageDescription::default(),
+            transient_mem: TransientMemoryInfo::default(),
+        });
+
+        return TaskGraphImageId {
+            index: id as u32,
+        };
+    }
+
+    pub(crate) fn add_per_frame_external_image(&mut self, images: &[ImageId]) -> TaskGraphImageId {
+        assert!(images.len() == self.frames_in_flight);
+        let index = self.images.len();
+
+        self.images.push(InnerTaskGraphImage {
+            images: Vec::from(images),
+            lifetime: Lifetime::External,
+            transient_desc: ImageDescription::default(),
+            transient_mem: TransientMemoryInfo::default(),
+        });
+
+        return TaskGraphImageId {
+            index: index as u32,
+        };
+    }
+
+    pub(crate) fn add_per_frame_external_buffer(&mut self, buffers: &[BufferId]) -> TaskGraphBufferId {
+        assert!(buffers.len() == self.frames_in_flight);
+        let index = self.buffers.len();
+
+        self.buffers.push(InnerTaskGraphBuffer {
+            buffers: Vec::from(buffers),
+            lifetime: Lifetime::External,
+            transient_desc: BufferDescription::default(),
+            transient_mem: TransientMemoryInfo::default(),
+        });
+
+        return TaskGraphBufferId {
+            index: index as u32,
         };
     }
 
     pub(crate) fn add_external_image(&mut self, image: ImageId) -> TaskGraphImageId {
         let index = self.images.len() as u32;
+
+        let images = vec![image; self.frames_in_flight];
+
         self.images.push(InnerTaskGraphImage {
-            image,
-            transient_desc: None,
+            images: images,
+            lifetime: Lifetime::External,
+            transient_desc: ImageDescription::default(),
+            transient_mem: TransientMemoryInfo::default(),
         });
         TaskGraphImageId { index }
     }
 
     pub(crate) fn add_transient_image(&mut self, desc: ImageDescription) -> TaskGraphImageId {
         let index = self.images.len() as u32;
+
         self.images.push(InnerTaskGraphImage {
-            image: ImageId::null(),
-            transient_desc: Some(desc),
+            images: vec![ImageId::null(); self.frames_in_flight],
+            lifetime: Lifetime::Transient,
+            transient_desc: desc,
+            transient_mem: TransientMemoryInfo::default(),
         });
         TaskGraphImageId { index }
     }
 
     pub(crate) fn add_external_buffer(&mut self, buffer: BufferId) -> TaskGraphBufferId {
         let index = self.buffers.len() as u32;
+        let buffers = vec![buffer; self.frames_in_flight];
+
         self.buffers.push(InnerTaskGraphBuffer {
-            buffer,
-            transient_desc: None,
+            buffers: buffers,
+            lifetime: Lifetime::External,
+            transient_desc: BufferDescription::default(),
+            transient_mem: TransientMemoryInfo::default(),
         });
         TaskGraphBufferId { index }
     }
 
     pub(crate) fn add_transient_buffer(&mut self, desc: BufferDescription) -> TaskGraphBufferId {
         let index = self.buffers.len() as u32;
+
         self.buffers.push(InnerTaskGraphBuffer {
-            buffer: BufferId::null(),
-            transient_desc: Some(desc),
+            buffers: vec![BufferId::null(); self.frames_in_flight],
+            lifetime: Lifetime::Transient,
+            transient_desc: desc,
+            transient_mem: TransientMemoryInfo::default(),
         });
+
         TaskGraphBufferId { index }
     }
 
@@ -92,7 +173,7 @@ impl TaskGraphResourcePool {
 }
 
 pub(crate) struct ImageViewPool {
-    views: HashMap<(ImageId, ImageViewDescription), ImageViewId>,
+    pub(crate) views: HashMap<(ImageId, ImageViewDescription), ImageViewId>,
 }
 
 impl ImageViewPool {

@@ -703,6 +703,22 @@ impl InnerDevice {
 
         return (BufferId { id: raw_id }, memory_requirements);
     }
+
+    pub(crate) fn destroy_buffer_no_alloc(&self, id: BufferId) {
+        let buf = unsafe { (&mut *self.buffer_pool.get()).delete(id.id) };
+
+        unsafe {
+            self.handle.destroy_buffer(buf.handle, None);
+        }
+    }
+
+    pub(crate) fn destroy_image_no_alloc(&self, id: ImageId) {
+        let img = unsafe { (&mut *self.image_pool.get()).delete(id.id) };
+
+        unsafe {
+            self.handle.destroy_image(img.handle, None);
+        }
+    }
 }
 
 impl Drop for InnerDevice {

@@ -73,7 +73,7 @@ impl VulkanApp {
             &window,
             &SwapchainDescription {
                 image_count: 5,
-                frames_in_flight: 1,
+                frames_in_flight: 3,
                 width: size.width,
                 height: size.height,
             },
@@ -95,7 +95,7 @@ impl VulkanApp {
                 ..Default::default()
             });
 
-        let mut task_graph_builder = TaskGraphBuilder::<FrameData, Resources>::new(&device);
+        let mut task_graph_builder = TaskGraphBuilder::<FrameData, Resources>::new(&device, 3);
 
         let swapchain_img = task_graph_builder.add_external_image(ImageId::null());
 

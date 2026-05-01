@@ -45,21 +45,23 @@ pub struct TaskDescription {
 
 pub struct TaskGraphInterface<'s> {
     pub recorder: &'s mut CommandRecorder,
+    pub device: &'s Device,
     pub(crate) resource_pool: &'s TaskGraphResourcePool,
     pub(crate) image_view_pool: &'s ImageViewPool,
+    pub(crate) curr_frame: usize,
 }
 
 impl<'s> TaskGraphInterface<'s> {
     pub fn image(&self, id: TaskGraphImageId) -> ImageId {
-        self.resource_pool.image(&id).image
+        self.resource_pool.image(&id).images[self.curr_frame]
     }
 
     pub fn buffer(&self, id: TaskGraphBufferId) -> BufferId {
-        self.resource_pool.buffer(&id).buffer
+        self.resource_pool.buffer(&id).buffers[self.curr_frame]
     }
 
     pub fn image_view(&self, id: TaskGraphImageId, view_desc: ImageViewDescription) -> ImageViewId {
-        let image = self.resource_pool.image(&id).image;
+        let image = self.resource_pool.image(&id).images[self.curr_frame];
         self.image_view_pool.get(image, view_desc).expect("image view not found, was it registered as an attachment?")
     }
 }
@@ -95,6 +97,16 @@ pub(crate) struct TransientMemoryBlock {
     mem_type: MemoryLocation,
 }
 
+impl Default for TransientMemoryBlock {
+    fn default() -> Self {
+        return TransientMemoryBlock {
+            memory: Allocation::default(),
+            size: 0,
+            mem_type: MemoryLocation::Unknown,
+        };
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct TransientMemoryInfo {
     requirements: vk::MemoryRequirements,
@@ -103,6 +115,19 @@ pub(crate) struct TransientMemoryInfo {
     res_idx: usize,
     start_step: u32,
     end_step: u32,
+}
+
+impl Default for TransientMemoryInfo {
+    fn default() -> Self {
+        return TransientMemoryInfo {
+            requirements: vk::MemoryRequirements::default(),
+            res_kind: ResourceKind::Buffer,
+            offset: 0,
+            res_idx: 0,
+            start_step: 0,
+            end_step: 0,
+        };
+    }
 }
 
 #[derive(Debug)]
@@ -134,6 +159,7 @@ pub(crate) struct PerFrameData {
     pub(crate) command_recorders: [CommandRecorder; 3],
     pub(crate) transient_memory_blocks: [Option<TransientMemoryBlock>; 3],
     pub(crate) last_signaled_values: [u64; 3],
+    pub(crate) queue_semaphores: [Semaphore; 3],
 }
 
 fn queue_from_index(i: usize) -> QueueType {

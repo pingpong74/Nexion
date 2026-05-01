@@ -1,9 +1,10 @@
 use gpu_allocator::vulkan::AllocationCreateDesc;
+use smallvec::{SmallVec, smallvec};
 
 use super::*;
 use crate::utils::taskgraph::{
     TaskDescription,
-    resources::{ImageViewPool, TaskGraphResourcePool},
+    resources::{ImageViewPool, Lifetime, TaskGraphResourcePool},
 };
 use std::collections::VecDeque;
 
@@ -20,6 +21,7 @@ pub struct TaskGraphBuilder<FD, R> {
     resources: TaskGraphResourcePool,
     present_info: Option<PresentInfo>,
     device: Device,
+    frames_in_flight: usize,
 }
 
 #[derive(Clone)]
@@ -88,12 +90,13 @@ impl Batch {
 // functions affected: assign_present_flags and build_submit_scopes
 
 impl<FD, R> TaskGraphBuilder<FD, R> {
-    pub fn new(device: &Device) -> TaskGraphBuilder<FD, R> {
+    pub fn new(device: &Device, frames_in_flight: usize) -> TaskGraphBuilder<FD, R> {
         return TaskGraphBuilder {
             tasks: vec![],
-            resources: TaskGraphResourcePool::new(),
+            resources: TaskGraphResourcePool::new(frames_in_flight),
             present_info: None,
             device: device.clone(),
+            frames_in_flight: frames_in_flight,
         };
     }
 
@@ -128,20 +131,52 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         });
     }
 
-    pub fn add_external_image(&mut self, image: ImageId) -> TaskGraphImageId {
-        return self.resources.add_external_image(image);
-    }
-
+    // these resources are used in memory aliasing
     pub fn add_transient_image(&mut self, info: ImageDescription) -> TaskGraphImageId {
         return self.resources.add_transient_image(info);
+    }
+
+    pub fn add_transient_buffer(&mut self, buffer_desc: BufferDescription) -> TaskGraphBufferId {
+        return self.resources.add_transient_buffer(buffer_desc);
+    }
+
+    // external resources, different resources per frame.
+    pub fn add_per_frame_external_image(&mut self, images: &[ImageId]) -> TaskGraphImageId {
+        return self.resources.add_per_frame_external_image(images);
+    }
+
+    pub fn add_per_frame_external_buffer(&mut self, buffers: &[BufferId]) -> TaskGraphBufferId {
+        return self.resources.add_per_frame_external_buffer(buffers);
+    }
+
+    // external resources, same per frame
+    pub fn add_external_image(&mut self, image: ImageId) -> TaskGraphImageId {
+        return self.resources.add_external_image(image);
     }
 
     pub fn add_external_buffer(&mut self, buffer: BufferId) -> TaskGraphBufferId {
         return self.resources.add_external_buffer(buffer);
     }
 
-    pub fn add_transient_buffer(&mut self, buffer_desc: BufferDescription) -> TaskGraphBufferId {
-        return self.resources.add_transient_buffer(buffer_desc);
+    // owned by tg, not used for memory aliasing
+    pub fn add_persistent_image(&mut self, info: ImageDescription) -> TaskGraphImageId {
+        let mut images = Vec::with_capacity(self.frames_in_flight);
+
+        for _ in 0..self.frames_in_flight {
+            images.push(self.device.create_image(&info));
+        }
+
+        return self.resources.add_persistent_image(images);
+    }
+
+    pub fn add_persistent_buffer(&mut self, buffer_desc: BufferDescription) -> TaskGraphBufferId {
+        let mut buffers = Vec::with_capacity(self.frames_in_flight);
+
+        for _ in 0..self.frames_in_flight {
+            buffers.push(self.device.create_buffer(&buffer_desc));
+        }
+
+        return self.resources.add_persistent_buffer(buffers);
     }
 
     pub fn compile(mut self, resources: R) -> ExecutableTaskGraph<FD, R> {
@@ -176,9 +211,9 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         }
 
         // mem aliasing
-        let (mem_blocks, mem_info) = self.alias_memory(&timelines);
+        let (mut mem_blocks, mem_info) = self.alias_memory(&timelines);
 
-        visualize_aliasing(&mem_blocks, &mem_info);
+        visualize_aliasing(&mem_blocks[0], &mem_info);
 
         let mut per_queue_batches = self.get_per_queue_batches(&global_task_ordering, &adj_list);
         self.generate_barriers(&timelines, &mut per_queue_batches);
@@ -188,7 +223,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         }
 
         let submit_scopes = Self::build_submit_scopes(per_queue_batches);
-        self.print_submit_scopes_minimal(&submit_scopes);
+        self.print_submit_scopes(&submit_scopes);
 
         let mut image_view_pool = ImageViewPool::new();
 
@@ -202,41 +237,43 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                     } => {
                         let image = self.resources.image(image);
 
-                        if image.image == ImageId::null() {
+                        if image.images[0] == ImageId::null() {
                             continue;
                         }
 
-                        if image_view_pool.get(image.image, *image_view_desc).is_none() {
-                            let view = self.device.create_image_view(image.image, image_view_desc);
-                            image_view_pool.add(image.image, *image_view_desc, view);
-                        }
-
-                        /*if image.is_external() {
-                            if image_view_pool.get(image.image, *image_view_desc).is_none() {
-                                let view = self.device.create_image_view(image.image, image_view_desc);
-                                image_view_pool.add(image.image, *image_view_desc, view);
+                        for image in &image.images {
+                            if image_view_pool.get(*image, *image_view_desc).is_none() {
+                                let view = self.device.create_image_view(*image, image_view_desc);
+                                image_view_pool.add(*image, *image_view_desc, view);
                             }
-                        } else {
-                            panic!("Transient images not supported");
-                        } */
+                        }
                     }
                     _ => continue,
                 }
             }
         }
 
+        let mut per_frame_data: SmallVec<[PerFrameData; 3]> = smallvec![];
+
+        for f in 0..self.frames_in_flight {
+            per_frame_data.push(PerFrameData {
+                command_recorders: [self.device.create_command_recorder(QueueType::Graphics), self.device.create_command_recorder(QueueType::Transfer), self.device.create_command_recorder(QueueType::Compute)],
+                queue_semaphores: [self.device.create_timeline_semaphore(), self.device.create_timeline_semaphore(), self.device.create_timeline_semaphore()],
+                last_signaled_values: [0; 3],
+                transient_memory_blocks: std::mem::take(&mut mem_blocks[f]).map(Some), // this is a Vec<[T; N]>, I want to turn it into Vec<[Option<T>; N], Here T is not clone
+            });
+        }
+
         return ExecutableTaskGraph {
             resource_pool: self.resources,
             resources: resources,
             image_view_pool: image_view_pool,
-            transient_memory_blocks: mem_blocks.map(Some),
             submits: submit_scopes,
             tasks: self.tasks,
             present_info: self.present_info,
             update_views: false,
-            queue_semaphores: [self.device.create_timeline_semaphore(), self.device.create_timeline_semaphore(), self.device.create_timeline_semaphore()],
-            command_recorders: [self.device.create_command_recorder(QueueType::Graphics), self.device.create_command_recorder(QueueType::Transfer), self.device.create_command_recorder(QueueType::Compute)],
-            semaphore_values: [0; 3],
+            per_frame_data: per_frame_data,
+            curr_frame: 0,
             device: self.device,
         };
     }
@@ -273,6 +310,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         }
     }
 
+    #[allow(unused)]
     fn print_submit_scopes_minimal(&self, submit_scopes: &[Vec<SubmitScope>; 3]) {
         for q in 0..3 {
             if submit_scopes[q].is_empty() {
@@ -478,39 +516,30 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         return batches;
     }
 
-    fn alias_memory(&mut self, timeline: &Timelines) -> ([TransientMemoryBlock; 2], [Vec<TransientMemoryInfo>; 2]) {
-        //GpuOnly, CpuToGpu
-        let mut res_heaps = [Vec::new(), Vec::new()];
-
-        let mut transient_resource_heaps = [
-            TransientMemoryBlock {
-                memory: Allocation::default(),
-                size: 0,
-                mem_type: MemoryLocation::GpuOnly,
-            },
-            TransientMemoryBlock {
-                memory: Allocation::default(),
-                size: 0,
-                mem_type: MemoryLocation::CpuToGpu,
-            },
-        ];
+    fn alias_memory(&mut self, timeline: &Timelines) -> (SmallVec<[[TransientMemoryBlock; 3]; 3]>, [Vec<TransientMemoryInfo>; 3]) {
+        //GpuOnly, CpuToGpu, GpuToCpu
+        let mut res_heaps = [Vec::new(), Vec::new(), Vec::new()];
+        let mut transient_resource_heaps: SmallVec<[[TransientMemoryBlock; 3]; 3]> = smallvec![];
 
         // create images, calculate lifetime and put them in the correct memory bucket
         for (i, image) in self.resources.images.iter_mut().enumerate() {
-            let desc = match &image.transient_desc {
-                Some(d) => *d,
-                None => {
-                    continue;
-                }
+            let desc = match &image.lifetime {
+                Lifetime::Transient => image.transient_desc,
+                _ => continue,
             };
 
-            let (no_alloc_image, requirements) = self.device.inner_device.create_image_no_alloc(&desc);
+            let mut requirements = vk::MemoryRequirements::default();
 
-            image.image = no_alloc_image;
+            image.images.iter_mut().for_each(|img_id| {
+                let (id, req) = self.device.inner_device.create_image_no_alloc(&desc);
+                requirements = req;
+                img_id.id = id.id;
+            });
 
             let index = match desc.memory_type.to_vk_flag() {
-                MemoryLocation::CpuToGpu => 1,
                 MemoryLocation::GpuOnly => 0,
+                MemoryLocation::CpuToGpu => 1,
+                MemoryLocation::GpuToCpu => 2,
                 _ => panic!("Not supported Unknown type!!"),
             };
 
@@ -529,24 +558,27 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
 
         // create buffers, calculate lifetime and put them into the correct memory bucket
         for (i, buffer) in self.resources.buffers.iter_mut().enumerate() {
-            let desc = match buffer.transient_desc {
-                Some(d) => d,
-                None => {
-                    continue;
-                }
+            let desc = match &buffer.lifetime {
+                Lifetime::Transient => buffer.transient_desc,
+                _ => continue,
             };
 
-            let (no_alloc_buffer, requirements) = self.device.inner_device.create_buffer_no_alloc(&desc);
+            let mut requirements = vk::MemoryRequirements::default();
 
-            buffer.buffer = no_alloc_buffer;
+            buffer.buffers.iter_mut().for_each(|buffer_id| {
+                let (id, req) = self.device.inner_device.create_buffer_no_alloc(&desc);
+                requirements = req;
+                buffer_id.id = id.id;
+            });
 
             let index = match desc.memory_type.to_vk_flag() {
-                MemoryLocation::CpuToGpu => 1,
                 MemoryLocation::GpuOnly => 0,
+                MemoryLocation::CpuToGpu => 1,
+                MemoryLocation::GpuToCpu => 2,
                 _ => panic!("Not supported Unknown type!!"),
             };
 
-            let tl_idx = timeline.buffer_to_timeline[i].expect("Transient image missing timeline");
+            let tl_idx = timeline.buffer_to_timeline[i].expect("Transient buffer missing timeline");
             let tl = &timeline.timelines[tl_idx];
 
             let start = tl.groups.first().unwrap().batch_index;
@@ -562,7 +594,21 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
             });
         }
 
-        // now  we can assign offsets to each resource in each heapp
+        let a = AllocationCreateDesc {
+            name: "Boom",
+            requirements: vk::MemoryRequirements {
+                alignment: 0,
+                size: 0,
+                memory_type_bits: 0,
+            },
+            location: MemoryLocation::Unknown,
+            linear: false,
+            allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
+        };
+
+        let mut ad = [a.clone(), a.clone(), a.clone()];
+
+        // now  we can assign offsets to each resource in each heap
         for (i, heap) in res_heaps.iter_mut().enumerate() {
             if heap.is_empty() {
                 continue;
@@ -668,7 +714,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
 
             assert!(memory_bits != 0);
 
-            let alloc_desc = AllocationCreateDesc {
+            ad[i] = AllocationCreateDesc {
                 name: "Task graph memory heap",
                 requirements: vk::MemoryRequirements {
                     alignment: alignment,
@@ -678,21 +724,52 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                 location: match i {
                     0 => MemoryLocation::GpuOnly,
                     1 => MemoryLocation::CpuToGpu,
+                    2 => MemoryLocation::GpuToCpu,
                     _ => panic!("This shouldmt happen"),
                 },
                 linear: false,
                 allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
             };
+        }
 
-            transient_resource_heaps[i] = TransientMemoryBlock {
-                memory: unsafe { self.device.inner_device.allocator.get().as_mut().unwrap().allocate(&alloc_desc).expect("Failed to allocate memory on device") },
-                size: heap_size,
-                mem_type: match i {
-                    0 => MemoryLocation::GpuOnly,
-                    1 => MemoryLocation::CpuToGpu,
-                    _ => panic!("??"),
+        // create memory for frames in flight
+        for _ in 0..self.frames_in_flight {
+            let mut trh = [
+                TransientMemoryBlock {
+                    memory: Allocation::default(),
+                    size: 0,
+                    mem_type: MemoryLocation::GpuOnly,
                 },
-            };
+                TransientMemoryBlock {
+                    memory: Allocation::default(),
+                    size: 0,
+                    mem_type: MemoryLocation::CpuToGpu,
+                },
+                TransientMemoryBlock {
+                    memory: Allocation::default(),
+                    size: 0,
+                    mem_type: MemoryLocation::GpuToCpu,
+                },
+            ];
+
+            for i in 0..3 {
+                if res_heaps[i].is_empty() {
+                    continue;
+                }
+
+                trh[i] = TransientMemoryBlock {
+                    memory: unsafe { self.device.inner_device.allocator.get().as_mut().unwrap().allocate(&ad[i]).expect("Failed to allocate memory on device") },
+                    size: ad[i].requirements.size,
+                    mem_type: match i {
+                        0 => MemoryLocation::GpuOnly,
+                        1 => MemoryLocation::CpuToGpu,
+                        2 => MemoryLocation::GpuToCpu,
+                        _ => panic!("??"),
+                    },
+                };
+            }
+
+            transient_resource_heaps.push(trh);
         }
 
         // bind all the memory nowww yayyyyyy
@@ -700,22 +777,30 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
             for mem_info in heap {
                 match mem_info.res_kind {
                     ResourceKind::Buffer => unsafe {
-                        let buffer = self.resources.buffer(&TaskGraphBufferId {
+                        let buffer = self.resources.buffer_mut(&TaskGraphBufferId {
                             index: mem_info.res_idx as u32,
                         });
 
-                        let buffer = (&mut *self.device.inner_device.buffer_pool.get()).get_ref(buffer.buffer.id);
+                        buffer.transient_mem = mem_info.clone();
 
-                        self.device.inner_device.handle.bind_buffer_memory(buffer.handle, transient_resource_heaps[i].memory.memory(), transient_resource_heaps[i].memory.offset() + mem_info.offset).expect("Failed to bind memory");
+                        for (f, b_id) in buffer.buffers.iter().enumerate() {
+                            let buffer = (&mut *self.device.inner_device.buffer_pool.get()).get_ref(b_id.id);
+
+                            self.device.inner_device.handle.bind_buffer_memory(buffer.handle, transient_resource_heaps[f][i].memory.memory(), transient_resource_heaps[f][i].memory.offset() + mem_info.offset).expect("Failed to bind memory");
+                        }
                     },
                     ResourceKind::Image => unsafe {
-                        let image = self.resources.image(&TaskGraphImageId {
+                        let image = self.resources.image_mut(&TaskGraphImageId {
                             index: mem_info.res_idx as u32,
                         });
 
-                        let image = (&mut *self.device.inner_device.image_pool.get()).get_ref(image.image.id);
+                        image.transient_mem = mem_info.clone();
 
-                        self.device.inner_device.handle.bind_image_memory(image.handle, transient_resource_heaps[i].memory.memory(), transient_resource_heaps[i].memory.offset() + mem_info.offset).expect("Failed to bind memory");
+                        for (f, img_id) in image.images.iter().enumerate() {
+                            let image = (&mut *self.device.inner_device.image_pool.get()).get_ref(img_id.id);
+
+                            self.device.inner_device.handle.bind_image_memory(image.handle, transient_resource_heaps[f][i].memory.memory(), transient_resource_heaps[f][i].memory.offset() + mem_info.offset).expect("Failed to bind memory");
+                        }
                     },
                 };
             }
@@ -749,7 +834,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
         }
 
         // check for signals and waits from other queues
-        for src_queue in 0..3 {
+        /*for src_queue in 0..3 {
             let mut queue_signal = 0;
 
             for src_batch_index in 0..per_queue_batches[src_queue].len() {
@@ -784,6 +869,45 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                         per_queue_batches[src_queue][src_batch_index].signal = Some(queue_signal);
                         per_queue_batches[src_queue][src_batch_index].signal_stage = sig;
                     }
+                }
+            }
+        } */
+
+        for src_queue in 0..3 {
+            let mut queue_signal = 0;
+
+            for src_batch_index in 0..per_queue_batches[src_queue].len() {
+                let mut batch_needs_signal = false;
+
+                for other_queue in 0..3 {
+                    if other_queue == src_queue {
+                        continue;
+                    }
+
+                    for other_batch_index in 0..per_queue_batches[other_queue].len() {
+                        let src_batch = &per_queue_batches[src_queue][src_batch_index];
+                        let dst_batch = &per_queue_batches[other_queue][other_batch_index];
+
+                        if dst_batch.global_index == src_batch.global_index + 1 && batches_have_dependency(src_batch, dst_batch, &adj_list) {
+                            batch_needs_signal = true;
+
+                            let dst_stages = self.batch_stages(dst_batch);
+
+                            per_queue_batches[other_queue][other_batch_index].waits.push(TimelineWait {
+                                signal: queue_signal + 1,
+                                queue_type: queue_from_index(src_queue),
+                                pipeline_stage: dst_stages,
+                            });
+                        }
+                    }
+                }
+
+                if batch_needs_signal {
+                    queue_signal += 1;
+
+                    let sig = self.batch_stages(&per_queue_batches[src_queue][src_batch_index]);
+                    per_queue_batches[src_queue][src_batch_index].signal = Some(queue_signal);
+                    per_queue_batches[src_queue][src_batch_index].signal_stage = sig;
                 }
             }
         }
@@ -869,8 +993,7 @@ impl<FD, R> TaskGraphBuilder<FD, R> {
                     let first = timeline.groups.first().unwrap();
                     let last = timeline.groups.last().unwrap();
 
-                    let is_transient = self.resources.images[timeline.resource_index].transient_desc.is_some();
-                    let old_layout = if is_transient { ImageLayout::Undefined } else { last.layout };
+                    let old_layout = if self.resources.images[timeline.resource_index].lifetime == Lifetime::Transient { ImageLayout::Undefined } else { last.layout };
 
                     // frame-wrap barrier: last frame's layout -> this frame's first access
                     if let Some(batch) = find_batch_mut(per_queue_batches, first.queue, first.batch_index) {
@@ -994,10 +1117,10 @@ fn align_up(x: u64, align: u64) -> u64 {
     return (x + align - 1) & !(align - 1);
 }
 
-fn visualize_aliasing(heaps: &[TransientMemoryBlock; 2], res_heaps: &[Vec<TransientMemoryInfo>; 2]) {
-    let heap_names = ["GpuOnly", "CpuToGpu"];
+fn visualize_aliasing(heaps: &[TransientMemoryBlock; 3], res_heaps: &[Vec<TransientMemoryInfo>; 3]) {
+    let heap_names = ["GpuOnly", "CpuToGpu", "GpuToCpu"];
 
-    for heap_idx in 0..2 {
+    for heap_idx in 0..3 {
         let heap = &heaps[heap_idx];
         let resources = &res_heaps[heap_idx];
 

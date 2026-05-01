@@ -5,4 +5,6 @@
 1. Safetly first design, removes all errors and makes sure the API cannot be used in an unsafe manner
 2. Utilizes mordern GPU features
 
-## Examples:
+## Usage:
+
+See triangle and triangle-tg.
